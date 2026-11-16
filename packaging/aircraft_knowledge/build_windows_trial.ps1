@@ -6,7 +6,7 @@
 .DESCRIPTION
   Reuses PlotJuggler's pinned Conan graph, windeployqt staging and Qt Installer
   Framework tools. It first creates a portable ZIP, then the offline installer.
-  The package contains PlotJuggler 4.1.0, aircraft-knowledge 0.1.0,
+  The package contains PlotJuggler 4.1.0, aircraft-knowledge 0.2.0,
   data_load_apbin 1.2.0, the default layout, templates and synthetic examples.
 #>
 param(
@@ -15,6 +15,7 @@ param(
   [string]$BuildDir = "build",
   [string]$QtDir = "",
   [string]$IfwDir = "",
+  [string]$AnalysisPython = "python",
   [string]$OutDir = "",
   [string]$StageDir = "",
   [switch]$PortableOnly
@@ -22,6 +23,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2.0
+# Installed runtimes may be under a read-only Program Files tree. Keep smoke
+# checks from creating __pycache__ payload that was not present in the source.
+$env:PYTHONDONTWRITEBYTECODE = "1"
 
 function Fail([string]$message) {
   Write-Error "[aircraft-trial] $message"
@@ -35,6 +39,33 @@ function Invoke-Checked([string]$file, [string[]]$arguments, [string]$label) {
   & $file @arguments | Out-Default
   if ($LASTEXITCODE -ne 0) {
     Fail "$label failed with exit code $LASTEXITCODE"
+  }
+}
+
+function Invoke-Captured(
+  [string]$file,
+  [string[]]$arguments,
+  [string]$stdout_path,
+  [string]$stderr_path,
+  [string]$label,
+  [int]$ExpectedExitCode = 0
+) {
+  Write-Host "[aircraft-trial] $label"
+  function Quote-Argument([string]$value) {
+    if ($value -notmatch '[\s"]') {
+      return $value
+    }
+    return '"' + $value.Replace('"', '\"') + '"'
+  }
+  $argument_line = ($arguments | ForEach-Object { Quote-Argument ([string]$_) }) -join " "
+  $process = Start-Process -FilePath $file -ArgumentList $argument_line `
+    -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdout_path -RedirectStandardError $stderr_path
+  $exit_code = $process.ExitCode
+  if ($exit_code -ne $ExpectedExitCode) {
+    if (Test-Path -LiteralPath $stderr_path -PathType Leaf) {
+      Get-Content -LiteralPath $stderr_path -Tail 100
+    }
+    Fail "$label exited with $exit_code; expected $ExpectedExitCode"
   }
 }
 
@@ -54,15 +85,25 @@ function Resolve-RepoPath([string]$path) {
   return [System.IO.Path]::GetFullPath((Join-Path $repoRoot $path))
 }
 
+function Remove-LongTree([string]$path) {
+  if (-not (Test-Path -LiteralPath $path)) {
+    return
+  }
+  $full = [System.IO.Path]::GetFullPath($path)
+  $long = if ($full.StartsWith("\\?\")) { $full } else { "\\?\$full" }
+  [System.IO.Directory]::Delete($long, $true)
+}
+
 $packagingRoot = $PSScriptRoot
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $packagingRoot "..\.."))
 $installerScript = Join-Path $repoRoot "packaging\installer\build_windows_installer.ps1"
 $portableScript = Join-Path $repoRoot "packaging\installer\build_windows_portable.ps1"
+$analysisRuntimeScript = Join-Path $packagingRoot "stage_analysis_runtime.ps1"
 $buildBat = Join-Path $repoRoot "build.bat"
 $versionsFile = Join-Path $repoRoot "versions.env"
 
 if (-not $OutDir) {
-  $OutDir = Join-Path $repoRoot "dist\aircraft-knowledge-v0.1"
+  $OutDir = Join-Path $repoRoot "dist\aircraft-knowledge-v0.2"
 }
 if (-not $StageDir) {
   $StageDir = Join-Path $OutDir "stage"
@@ -124,7 +165,7 @@ $stagePlugins = Join-Path $payload "lib\plotjuggler\plugins"
 $shareDir = Join-Path $payload "share\aircraft-knowledge"
 $stageMeta = Join-Path $stagePackage "meta"
 if (Test-Path -LiteralPath $StageDir) {
-  Remove-Item -LiteralPath $StageDir -Recurse -Force
+  Remove-LongTree $StageDir
 }
 New-Item -ItemType Directory -Force -Path $stageBin,$stagePlugins,$shareDir,$stageMeta | Out-Null
 
@@ -169,7 +210,7 @@ $shortcut = @"
         if (systemInfo.productType === "windows") {
             component.addOperation("CreateShortcut",
                 "@TargetDir@/bin/Launch-Aircraft-Knowledge.cmd",
-                "@StartMenuDir@/Aircraft Knowledge v0.1.lnk",
+                "@StartMenuDir@/Aircraft Knowledge v0.2.lnk",
                 "workingDirectory=@TargetDir@/bin", "iconId=0",
                 "description=Launch PlotJuggler with the aircraft knowledge base");
         }
@@ -185,7 +226,7 @@ Set-Content -LiteralPath (Join-Path $stageMeta "installscript.qs") -Value $insta
 $configPath = Join-Path $StageDir "config.xml"
 $config = Get-Content -LiteralPath $configPath -Raw
 $config = $config.Replace("<Name>PlotJuggler 4</Name>", "<Name>Aircraft Knowledge Trial</Name>")
-$config = $config.Replace("<Title>PlotJuggler 4 installer</Title>", "<Title>Aircraft Knowledge v0.1 Trial</Title>")
+$config = $config.Replace("<Title>PlotJuggler 4 installer</Title>", "<Title>Aircraft Knowledge v0.2 Trial</Title>")
 $config = $config.Replace("<StartMenuDir>PlotJuggler 4</StartMenuDir>", "<StartMenuDir>Aircraft Knowledge</StartMenuDir>")
 $config | Set-Content -LiteralPath $configPath -Encoding UTF8
 
@@ -193,7 +234,7 @@ $packagePath = Join-Path $stageMeta "package.xml"
 $packageXml = Get-Content -LiteralPath $packagePath -Raw
 $packageXml = $packageXml.Replace(
   "<DisplayName>PlotJuggler 4</DisplayName>",
-  "<DisplayName>Aircraft Knowledge v0.1 (PlotJuggler 4.1.0)</DisplayName>")
+  "<DisplayName>Aircraft Knowledge v0.2 (PlotJuggler 4.1.0)</DisplayName>")
 $packageXml | Set-Content -LiteralPath $packagePath -Encoding UTF8
 
 function Install-LocalPlugin(
@@ -299,7 +340,7 @@ $pluginOut = Join-Path $BuildDir "pj4_plugins\RelWithDebInfo"
 Install-LocalPlugin "aircraft-knowledge" `
   (Join-Path $pluginOut "aircraft_knowledge.dll") `
   (Join-Path $pluginOut "AircraftKnowledgePlugin.pjmanifest.json") `
-  "0.1.0"
+  "0.2.0"
 Install-LocalPlugin "data_load_apbin" `
   (Join-Path $pluginOut "data_load_apbin.dll") `
   (Join-Path $pluginOut "DataLoadAPBinPlugin.pjmanifest.json") `
@@ -316,19 +357,59 @@ Copy-Item -LiteralPath (Join-Path $repoRoot "extensions\aircraft_knowledge\READM
 Copy-Item -LiteralPath (Join-Path $repoRoot "conan.lock") -Destination $shareDir -Force
 Copy-Item -LiteralPath (Join-Path $packagingRoot "Launch-Aircraft-Knowledge.cmd") -Destination $stageBin -Force
 
+$analysisRoot = Join-Path $shareDir "analysis"
+New-Item -ItemType Directory -Force -Path $analysisRoot,(Join-Path $analysisRoot "worker"),(Join-Path $analysisRoot "licenses"),(Join-Path $analysisRoot "verification") | Out-Null
+$analysisRuntime = Join-Path $analysisRoot "python"
+Invoke-Checked "powershell.exe" @(
+  "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $analysisRuntimeScript,
+  "-PythonExe", $AnalysisPython,
+  "-Destination", $analysisRuntime,
+  "-SmartTuneRoot", (Join-Path $repoRoot "extensions\aircraft_knowledge\vendor\smarttune")
+) "stage offline SmartTune runtime"
+Copy-Item -LiteralPath (Join-Path $repoRoot "extensions\aircraft_knowledge\analysis\analysis_worker.py") `
+  -Destination (Join-Path $analysisRoot "worker") -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot "extensions\aircraft_knowledge\tests\generate_synthetic_fft_bin.py") `
+  -Destination (Join-Path $analysisRoot "verification") -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot "extensions\aircraft_knowledge\tests\verify_smarttune_fft.py") `
+  -Destination (Join-Path $analysisRoot "verification") -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot "extensions\aircraft_knowledge\tests\verify_smarttune_worker_equivalence.py") `
+  -Destination (Join-Path $analysisRoot "verification") -Force
+Copy-Item -LiteralPath (Join-Path $packagingRoot "analysis-requirements.lock") `
+  -Destination $analysisRoot -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot "extensions\aircraft_knowledge\vendor\smarttune\SMARTTUNE_SOURCE.txt") `
+  -Destination (Join-Path $analysisRoot "licenses") -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot "extensions\aircraft_knowledge\vendor\smarttune\LICENSE") `
+  -Destination (Join-Path $analysisRoot "licenses\SMARTTUNE-LICENSE.txt") -Force
+
 $lockHash = (Get-FileHash -LiteralPath (Join-Path $repoRoot "conan.lock") -Algorithm SHA256).Hash.ToLowerInvariant()
 $commit = (& git -C $repoRoot rev-parse HEAD).Trim()
+$branch = (& git -C $repoRoot rev-parse --abbrev-ref HEAD).Trim()
+$gitDirty = @(& git -C $repoRoot status --porcelain --untracked-files=normal).Count -gt 0
+$pluginHash = (Get-FileHash -LiteralPath (Join-Path $stagePlugins "aircraft-knowledge\aircraft_knowledge.dll") -Algorithm SHA256).Hash.ToLowerInvariant()
+$workerHash = (Get-FileHash -LiteralPath (Join-Path $repoRoot "extensions\aircraft_knowledge\analysis\analysis_worker.py") -Algorithm SHA256).Hash.ToLowerInvariant()
+$requirementsHash = (Get-FileHash -LiteralPath (Join-Path $packagingRoot "analysis-requirements.lock") -Algorithm SHA256).Hash.ToLowerInvariant()
 $buildInfo = @(
-  "Aircraft Product Knowledge Base v0.1.0",
+  "Aircraft Product Knowledge Base v0.2.0",
   "PlotJuggler=$appVersion",
   "target_sdk=$sdkVersion",
   "minimum_sdk=0.39.0",
   "Qt=$qtVersion msvc2022_64",
-  "aircraft-knowledge=0.1.0",
+  "aircraft-knowledge=0.2.0",
   "data_load_apbin=1.2.0",
+  "analysis_python=3.10.7",
+  "smarttune=3.5.0@a8eb189bd0e65280aea245580aa6e385af44a290",
+  "numpy=2.2.6",
+  "scipy=1.15.3",
+  "pymavlink=2.4.49",
+  "pyulog=1.2.4",
   "configuration=RelWithDebInfo",
   "conan_lock_sha256=$lockHash",
   "git_commit=$commit",
+  "git_branch=$branch",
+  "git_dirty=$($gitDirty.ToString().ToLowerInvariant())",
+  "aircraft_knowledge_plugin_sha256=$pluginHash",
+  "analysis_worker_sha256=$workerHash",
+  "analysis_requirements_sha256=$requirementsHash",
   "packaged_at=$((Get-Date).ToString('o'))"
 )
 $buildInfo | Set-Content -LiteralPath (Join-Path $shareDir "BUILD-INFO.txt") -Encoding UTF8
@@ -341,6 +422,110 @@ Get-ChildItem -LiteralPath $stagePlugins -Recurse -Filter manifest.json | ForEac
   $validationArgs += "$($manifest.id)=$($manifest.version)"
 }
 Invoke-Checked $stagedExe $validationArgs "validate staged plugins"
+
+# Exercise the packaged Python and SmartTune entirely offline before creating
+# archives. The synthetic BIN is transport/decode coverage; real-log parsing
+# and GUI integration are separate test gates.
+$analysisPython = Join-Path $analysisRuntime "python.exe"
+$syntheticBin = Join-Path $StageDir "synthetic-analysis.bin"
+Invoke-Checked $analysisPython @(
+  (Join-Path $repoRoot "extensions\aircraft_knowledge\tests\generate_synthetic_fft_bin.py"),
+  $syntheticBin
+) "generate packaged analysis smoke log"
+$analysisRequest = Join-Path $StageDir "synthetic-analysis-request.json"
+$request = [ordered]@{
+  schema_version = 1
+  run_id = "packaging-smoke-analysis"
+  action = "fft"
+  log = [ordered]@{
+    id = "packaging-smoke-log"
+    title = "synthetic FFT smoke"
+    path = $syntheticBin
+    size_bytes = (Get-Item -LiteralPath $syntheticBin).Length
+  }
+  platform = "auto"
+}
+$request | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $analysisRequest -Encoding UTF8
+$analysisStdout = Join-Path $StageDir "synthetic-analysis-stdout.json"
+$analysisStderr = Join-Path $StageDir "synthetic-analysis-stderr.txt"
+$oldAnalysisPath = $env:PATH
+try {
+  $env:PATH = "$env:SystemRoot\System32"
+  Invoke-Captured $analysisPython @(
+    "-I", "-B", "-u", (Join-Path $analysisRoot "worker\analysis_worker.py"),
+    "--request", $analysisRequest
+  ) $analysisStdout $analysisStderr "run packaged SmartTune smoke analysis"
+} finally {
+  $env:PATH = $oldAnalysisPath
+}
+$analysisResponse = Get-Content -LiteralPath $analysisStdout -Raw | ConvertFrom-Json
+if ([string]$analysisResponse.status -ne "ok" -or
+    [string]$analysisResponse.engine.version -ne "3.5.0" -or
+    [string]$analysisResponse.platform -ne "ardupilot") {
+  Get-Content -LiteralPath $analysisStderr -Tail 100
+  Fail "packaged SmartTune smoke analysis returned an invalid response"
+}
+$fftVerificationOutput = Join-Path $StageDir "synthetic-fft-verification.json"
+$fftVerificationErrors = Join-Path $StageDir "synthetic-fft-verification-stderr.txt"
+Invoke-Captured $analysisPython @(
+  (Join-Path $analysisRoot "verification\verify_smarttune_fft.py"),
+  $syntheticBin,
+  "--expected-hz", "80",
+  "--tolerance-hz", "2"
+) $fftVerificationOutput $fftVerificationErrors "verify packaged FFT frequency and units"
+$fftVerification = Get-Content -LiteralPath $fftVerificationOutput -Raw | ConvertFrom-Json
+if ([math]::Abs([double]$fftVerification.observed_spectrum_max_hz - 80.0) -gt 2.0 -or
+    [string]$fftVerification.frequency_unit -ne "Hz" -or
+    [string]$fftVerification.amplitude_unit -notmatch "^dBFS") {
+  Fail "packaged FFT verification returned an invalid frequency or unit"
+}
+
+$equivalenceOutput = Join-Path $StageDir "synthetic-worker-equivalence.json"
+$equivalenceErrors = Join-Path $StageDir "synthetic-worker-equivalence-stderr.txt"
+Invoke-Captured $analysisPython @(
+  (Join-Path $analysisRoot "verification\verify_smarttune_worker_equivalence.py"),
+  $syntheticBin,
+  "--worker", (Join-Path $analysisRoot "worker\analysis_worker.py"),
+  "--action", "fft"
+) $equivalenceOutput $equivalenceErrors "verify worker/direct SmartTune FFT equivalence"
+$equivalence = Get-Content -LiteralPath $equivalenceOutput -Raw | ConvertFrom-Json
+if (-not [bool]$equivalence.worker_result_equal_to_direct_api -or
+    [string]$equivalence.engine_version -ne "3.5.0") {
+  Fail "worker result differs from the direct SmartTune FFT service"
+}
+
+$noGyroBin = Join-Path $StageDir "no-gyro-analysis.bin"
+Invoke-Checked $analysisPython @(
+  (Join-Path $repoRoot "extensions\aircraft_knowledge\tests\generate_synthetic_fft_bin.py"),
+  $noGyroBin,
+  "--drop-imu"
+) "generate missing-gyro verification log"
+$noGyroRequest = Join-Path $StageDir "no-gyro-analysis-request.json"
+$noGyroBody = [ordered]@{
+  schema_version = 1
+  run_id = "packaging-no-gyro-analysis"
+  action = "fft"
+  log = [ordered]@{
+    id = "packaging-no-gyro-log"
+    title = "synthetic missing gyro"
+    path = $noGyroBin
+    size_bytes = (Get-Item -LiteralPath $noGyroBin).Length
+  }
+  platform = "auto"
+}
+$noGyroBody | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $noGyroRequest -Encoding UTF8
+$noGyroStdout = Join-Path $StageDir "no-gyro-analysis-stdout.json"
+$noGyroStderr = Join-Path $StageDir "no-gyro-analysis-stderr.txt"
+Invoke-Captured $analysisPython @(
+  "-I", "-B", "-u", (Join-Path $analysisRoot "worker\analysis_worker.py"),
+  "--request", $noGyroRequest
+) $noGyroStdout $noGyroStderr "verify missing-gyro failure" -ExpectedExitCode 2
+$noGyroResponse = Get-Content -LiteralPath $noGyroStdout -Raw | ConvertFrom-Json
+if ([string]$noGyroResponse.status -ne "error" -or
+    [string]$noGyroResponse.error.code -ne "E5021" -or
+    [string]$noGyroResponse.error.message -notmatch "gyro") {
+  Fail "missing-gyro analysis did not return the expected explicit failure"
+}
 
 $oldPath = $env:PATH
 $smokeDiagnostics = Join-Path $StageDir "smoke-diagnostics.json"
@@ -369,7 +554,12 @@ try {
   Remove-Item Env:\QT_LOGGING_RULES -ErrorAction SilentlyContinue
 }
 
-$portable = Join-Path $OutDir "PlotJuggler-$appVersion-Aircraft-Knowledge-v0.1.0-Windows-x64-portable.zip"
+$analysisCaches = @(Get-ChildItem -LiteralPath $analysisRuntime -Directory -Recurse -Filter "__pycache__")
+if ($analysisCaches.Count -ne 0) {
+  Fail "analysis runtime unexpectedly contains $($analysisCaches.Count) __pycache__ directory/directories"
+}
+
+$portable = Join-Path $OutDir "PlotJuggler-$appVersion-Aircraft-Knowledge-v0.2.0-Windows-x64-portable.zip"
 Invoke-Checked "powershell.exe" @(
   "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $portableScript,
   "-StageDir", $StageDir,
@@ -404,7 +594,7 @@ if (-not $binarycreator) {
   Fail "binarycreator.exe not found. Install Qt Installer Framework or pass -IfwDir."
 }
 
-$installer = Join-Path $OutDir "PlotJuggler-$appVersion-Aircraft-Knowledge-v0.1.0-Windows-x64.exe"
+$installer = Join-Path $OutDir "PlotJuggler-$appVersion-Aircraft-Knowledge-v0.2.0-Windows-x64.exe"
 if (Test-Path -LiteralPath $installer) {
   Remove-Item -LiteralPath $installer -Force
 }

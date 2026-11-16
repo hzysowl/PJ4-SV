@@ -1,4 +1,4 @@
-# 飞机产品知识库 v0.1
+# 飞机产品知识库 v0.2
 
 这是 PlotJuggler 4 的独立 Widget 插件试用版。插件只管理普通文件夹中的飞机资料；核心功能完全离线，不调用 AI API、数据库、自动调参或仿真。
 
@@ -67,9 +67,9 @@ build\extensions\aircraft_knowledge\RelWithDebInfo\aircraft_knowledge_project_st
 脚本先验证并准备 PJ4、知识库插件和 APBin 日志插件，再生成：
 
 ```text
-dist\aircraft-knowledge-v0.1\
-  PlotJuggler-4.1.0-Aircraft-Knowledge-v0.1.0-Windows-x64-portable.zip
-  PlotJuggler-4.1.0-Aircraft-Knowledge-v0.1.0-Windows-x64.exe
+dist\aircraft-knowledge-v0.2\
+  PlotJuggler-4.1.0-Aircraft-Knowledge-v0.2.0-Windows-x64-portable.zip
+  PlotJuggler-4.1.0-Aircraft-Knowledge-v0.2.0-Windows-x64.exe
 ```
 
 首次运行需安装 Qt Installer Framework。推荐使用本仓库固定的 4.7 安装脚本：
@@ -88,3 +88,63 @@ python -m aqt install-tool --outputdir .qt windows desktop tools_ifw
 卸载只由安装器删除安装目录中的程序文件；用户选择的项目和日志不在安装目录中，卸载流程不会删除它们。仍建议在升级或卸载前自行备份项目。
 
 Qt Installer Framework 4.7 会拒绝把程序安装到含中文等非 ASCII 字符的目录。遇到该提示时，请选择一个只含 ASCII 字符、可以使用空格的安装目录；知识库项目本身仍可放在中文和带空格路径中。便携 ZIP 也可直接放在中文路径下运行。
+
+## v0.2 本地日志专业分析
+
+在“关联日志”页选择一条日志，可以运行：
+
+- **日志质量检查**：数据完整性、日志时长、采样率、抖动、丢帧率、质量评级和引擎警告。
+- **FFT 频谱分析**：振动等级、振动 RMS（m/s²）、显著峰值频率（Hz）、峰值幅值（dBFS）、噪声基底（如引擎提供）、来源推测和警告。
+
+两种分析都分析整份日志。v0.1 中人工填写的日志时间区间只作为资料保留，不会显示为已经应用的计算窗口。
+
+分析通过独立 Python QProcess 调用 SmartTune 3.5.0
+（提交 `a8eb189bd0e65280aea245580aa6e385af44a290`）的：
+
+```text
+smarttune.services.analysis.get_log_quality
+smarttune.services.analysis.analyze_fft
+```
+
+支持的日志格式由 SmartTune 决定，包括 ArduPilot `.bin/.log/.tlog`、PX4 `.ulg`
+以及 Betaflight `.bbl/.bfl`。不支持或缺少必要陀螺数据时，界面会显示明确的失败原因。
+
+分析任务启动时固定项目、飞机和日志身份。即使用户切换到另一架飞机或另一份日志，结果仍归属于启动时的飞机。点击“保存分析记录”后，项目内生成：
+
+```text
+analysis/<run_id>/request.json
+analysis/<run_id>/result.json
+analysis/<run_id>/report.md
+```
+
+对应飞机 Markdown 只会追加 `../analysis/<run_id>/report.md` 相对链接，并明确标记“自动分析记录，待人工复核”。保存前会处理当前编辑器的未保存内容；保存失败时结果仍保留在内存中，已有报告不会被覆盖。
+
+界面状态区别为运行中、成功待保存、失败和已取消。分析进程超时默认 5 分钟，也可点击“取消分析”；开发时可通过 `PJ_AIRCRAFT_KNOWLEDGE_ANALYSIS_TIMEOUT_MS` 调整。
+
+开发版会优先查找 `py -3.10`、常用 Python 3.10 安装位置和 PATH 中的 Python，并实际校验
+`rich`、NumPy、SciPy、pymavlink、pyulog 是否可导入。找不到兼容解释器时，可显式指定：
+
+```powershell
+$env:PJ_AIRCRAFT_KNOWLEDGE_ANALYSIS_PYTHON = "C:\Python310\python.exe"
+.\run.bat --plugin-dir build\pj4_plugins\RelWithDebInfo
+```
+
+Windows 发布包包含独立 CPython 3.10.7、NumPy、SciPy、pymavlink、pyulog、Rich、
+SmartTune 规则和参数表。生产运行不依赖系统 Python、WSL、全局 `PATH` 或开发机上的
+Python 包路径。精确版本记录在 `share/aircraft-knowledge/analysis/analysis-requirements.lock`。
+打包流程同时验证已知频率的 FFT 单位、worker 与直接 SmartTune API 的结果一致性，以及缺少
+陀螺数据时必须返回明确失败。
+
+相关测试目标：
+
+```powershell
+.\build.bat --skip-conan-install --target aircraft_knowledge_analysis_runner_tests
+.\build.bat --skip-conan-install --target aircraft_knowledge_widget_tests
+.\build.bat --skip-conan-install --target aircraft_knowledge_project_store_test
+```
+
+真实 BIN GUI 集成测试通过环境变量指定日志：
+
+```powershell
+$env:PJ_TEST_REAL_BIN = "D:\path\to\flight.bin"
+```

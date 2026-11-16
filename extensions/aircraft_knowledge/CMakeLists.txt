@@ -4,9 +4,14 @@
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 
 add_library(aircraft_knowledge_core STATIC
+    src/analysis_record.cpp
+    src/analysis_record.h
+    src/analysis_runner.cpp
+    src/analysis_runner.h
     src/project_store.cpp
     src/project_store.h
 )
+set_target_properties(aircraft_knowledge_core PROPERTIES AUTOMOC ON)
 target_compile_features(aircraft_knowledge_core PUBLIC cxx_std_20)
 target_include_directories(aircraft_knowledge_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
@@ -91,6 +96,18 @@ if(PJ_BUILD_TESTS)
     endif()
     add_test(NAME AircraftKnowledgeProjectStoreTest
         COMMAND aircraft_knowledge_project_store_test)
+
+    pj_add_test_runner(aircraft_knowledge_analysis_runner_tests
+        MAIN core
+        WARNINGS
+        SOURCES
+            tests/analysis_runner_test.cpp
+            tests/analysis_record_test.cpp
+            resources/resources.qrc
+        LIBS
+            aircraft_knowledge_core
+    )
+    set_target_properties(aircraft_knowledge_analysis_runner_tests PROPERTIES AUTORCC ON)
 
     pj_add_test_runner(aircraft_knowledge_widget_tests
         MAIN gui

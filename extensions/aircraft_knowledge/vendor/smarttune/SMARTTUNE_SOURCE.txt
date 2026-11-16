@@ -1,0 +1,13 @@
+Repository: https://github.com/raylanlin/smarttune-cli
+Version: 3.5.0
+Commit: a8eb189bd0e65280aea245580aa6e385af44a290
+License: MIT (see LICENSE)
+
+Local downstream patch:
+- smarttune/services/serialize.py
+- Accept the analyzer's current "peak_frequencies" key and "magnitude_db"
+  field when serializing analyze_fft() results. Also preserve vibration value,
+  warnings and mechanical-check notes in the JSON response.
+
+This is a serialization compatibility fix only. No FFT or tuning algorithm was
+modified. The worker entry point calls smarttune.services.analysis directly.

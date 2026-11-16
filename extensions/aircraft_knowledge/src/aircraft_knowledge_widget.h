@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 
+#include "analysis_runner.h"
 #include "project_store.h"
 
 QT_BEGIN_NAMESPACE
@@ -58,6 +59,12 @@ class AircraftKnowledgeWidget final : public QWidget {
   void addLog();
   void relinkSelectedLog();
   void removeSelectedLog();
+  void startAnalysis(AnalysisAction action);
+  void cancelAnalysis();
+  bool saveAnalysisResult();
+  void onAnalysisFinished(const AnalysisOutcome& outcome);
+  void updateAnalysisState();
+  const LogReference* selectedLog() const;
   void filterAircraft(const QString& text);
   void updatePreview();
   void updateActions();
@@ -71,11 +78,14 @@ class AircraftKnowledgeWidget final : public QWidget {
   [[nodiscard]] bool copyEmbeddedDemoProject(const QString& destination, QString& error) const;
 
   std::unique_ptr<Ui::AircraftKnowledgeWidget> ui_;
+  std::unique_ptr<AnalysisRunner> analysis_runner_;
   QTimer recovery_timer_;
   std::optional<Project> project_;
+  std::optional<AnalysisOutcome> last_analysis_;
   int current_aircraft_ = -1;
   bool dirty_ = false;
   bool switching_aircraft_ = false;
+  bool analysis_saved_ = false;
   QString source_text_;
 };
 

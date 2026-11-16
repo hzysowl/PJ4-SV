@@ -1,7 +1,7 @@
 {
   "id": "aircraft-knowledge",
   "name": "飞机产品知识库",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "min_sdk_required": "0.39.0",
   "qt_modules": ["Core", "Gui", "Widgets"],
   "widgets": [

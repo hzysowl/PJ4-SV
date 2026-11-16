@@ -24,6 +24,7 @@
 #include "issue_dialog.h"
 #include "log_dialog.h"
 #include "ui_aircraft_knowledge_widget.h"
+#include "analysis_record.h"
 
 namespace aircraft_knowledge {
 namespace {
@@ -78,6 +79,7 @@ AircraftKnowledgeWidget::AircraftKnowledgeWidget(QWidget* parent)
   ui_->logTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
   ui_->logTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Stretch);
 
+  analysis_runner_ = std::make_unique<AnalysisRunner>(this);
   recovery_timer_.setSingleShot(true);
   recovery_timer_.setInterval(1500);
   connect(&recovery_timer_, &QTimer::timeout, this, &AircraftKnowledgeWidget::flushRecoveryDraft);
@@ -100,6 +102,20 @@ void AircraftKnowledgeWidget::connectUi() {
   connect(ui_->addLogButton, &QPushButton::clicked, this, &AircraftKnowledgeWidget::addLog);
   connect(ui_->relinkLogButton, &QPushButton::clicked, this, &AircraftKnowledgeWidget::relinkSelectedLog);
   connect(ui_->removeLogButton, &QPushButton::clicked, this, &AircraftKnowledgeWidget::removeSelectedLog);
+  connect(ui_->qualityAnalysisButton, &QPushButton::clicked, this, [this]() {
+    startAnalysis(AnalysisAction::kQuality);
+  });
+  connect(ui_->fftAnalysisButton, &QPushButton::clicked, this, [this]() {
+    startAnalysis(AnalysisAction::kFft);
+  });
+  connect(ui_->cancelAnalysisButton, &QPushButton::clicked, this, &AircraftKnowledgeWidget::cancelAnalysis);
+  connect(ui_->saveAnalysisButton, &QPushButton::clicked, this, [this]() { (void)saveAnalysisResult(); });
+  connect(
+      analysis_runner_.get(), &AnalysisRunner::stateChanged, this,
+      [this](const QString& state) { ui_->analysisStateLabel->setText(state); });
+  connect(
+      analysis_runner_.get(), &AnalysisRunner::finished, this,
+      [this](AnalysisOutcome outcome) { onAnalysisFinished(outcome); });
   connect(ui_->searchEdit, &QLineEdit::textChanged, this, &AircraftKnowledgeWidget::filterAircraft);
   connect(ui_->aircraftList, &QListWidget::itemSelectionChanged, this, [this]() {
     if (switching_aircraft_) {
@@ -134,6 +150,10 @@ void AircraftKnowledgeWidget::connectUi() {
   });
   connect(ui_->logTable, &QTableWidget::cellDoubleClicked, this, [this](int, int) {
     relinkSelectedLog();
+  });
+  connect(ui_->logTable, &QTableWidget::itemSelectionChanged, this, [this]() {
+    updateActions();
+    updateAnalysisState();
   });
 
   auto* save_shortcut = new QShortcut(QKeySequence::Save, this);
@@ -600,6 +620,231 @@ void AircraftKnowledgeWidget::removeSelectedLog() {
   updateStatus(tr("已移除日志引用；原始日志文件保持不变。"));
 }
 
+const LogReference* AircraftKnowledgeWidget::selectedLog() const {
+  const AircraftRecord* aircraft = currentAircraft();
+  const int row = ui_->logTable->currentRow();
+  if (aircraft == nullptr || row < 0 || row >= aircraft->logs.size()) {
+    return nullptr;
+  }
+  return &aircraft->logs[row];
+}
+
+void AircraftKnowledgeWidget::startAnalysis(AnalysisAction action) {
+  if (analysis_runner_->isRunning() || !project_) {
+    return;
+  }
+  const AircraftRecord* aircraft = currentAircraft();
+  const LogReference* log = selectedLog();
+  if (aircraft == nullptr || log == nullptr) {
+    QMessageBox::information(
+        this, tr("请选择日志"), tr("请在“关联日志”页选择一条已关联日志后再运行分析。"));
+    ui_->contentTabs->setCurrentWidget(ui_->logsTab);
+    return;
+  }
+
+  if (last_analysis_ && last_analysis_->status == AnalysisOutcomeStatus::kSuccess && !analysis_saved_) {
+    QMessageBox box(
+        QMessageBox::Question, tr("当前分析结果尚未保存"),
+        tr("开始新分析前，请保存当前结果、明确丢弃，或取消本次操作。"),
+        QMessageBox::NoButton, this);
+    QPushButton* save = box.addButton(tr("保存结果并继续"), QMessageBox::AcceptRole);
+    box.addButton(tr("丢弃并继续"), QMessageBox::DestructiveRole);
+    QPushButton* cancel = box.addButton(tr("取消"), QMessageBox::RejectRole);
+    box.setDefaultButton(save);
+    box.exec();
+    if (box.clickedButton() == cancel || box.clickedButton() == nullptr) {
+      return;
+    }
+    if (box.clickedButton() == save && !saveAnalysisResult()) {
+      return;
+    }
+  }
+
+  const QString log_path = ProjectStore::resolveLogPath(project_->root_path, *log);
+  if (log_path.isEmpty() || !QFileInfo(log_path).isFile()) {
+    QMessageBox::warning(
+        this, tr("日志不可用"),
+        tr("当前日志引用缺失或不是普通文件。请先在“关联日志”页重新关联。"));
+    return;
+  }
+  const AnalysisRuntime runtime = AnalysisRunner::discoverRuntime();
+  if (!runtime.available()) {
+    last_analysis_.reset();
+    analysis_saved_ = false;
+    ui_->analysisOwnerLabel->setText(tr("分析运行时不可用"));
+    ui_->analysisStateLabel->setText(tr("失败"));
+    ui_->analysisPreview->setMarkdown(
+        tr("### 本地分析不可用\n\n%1\n\n随试用包装载时应包含独立 Python 和 SmartTune；开发版可通过 "
+           "`PJ_AIRCRAFT_KNOWLEDGE_ANALYSIS_PYTHON` 指定 Python，程序也会自动校验 "
+           "Python 3.10 分析依赖。")
+            .arg(runtime.error));
+    ui_->contentTabs->setCurrentWidget(ui_->analysisTab);
+    updateAnalysisState();
+    return;
+  }
+
+  last_analysis_.reset();
+  analysis_saved_ = false;
+  const AnalysisTaskContext context = AnalysisRunner::makeContext(
+      project_->root_path, project_->project_id, project_->name, aircraft->id, aircraft->name,
+      log->id, log->title, log_path, action);
+  ui_->analysisOwnerLabel->setText(
+      tr("任务归属：%1 / %2 / %3\n运行时：%4")
+          .arg(aircraft->name, log->title, analysisActionDisplayName(action), runtime.source_description));
+  ui_->analysisProgress->setVisible(true);
+  ui_->analysisPreview->setMarkdown(
+      tr("### 正在分析\n\n- 飞机：%1\n- 日志：%2\n- 类型：%3\n- 范围：整份日志\n\n"
+         "分析在独立进程中运行，不会阻塞界面。切换飞机或日志不会改变本次任务的归属。")
+          .arg(aircraft->name, log->title, analysisActionDisplayName(action)));
+  ui_->contentTabs->setCurrentWidget(ui_->analysisTab);
+  updateAnalysisState();
+
+  bool timeout_ok = false;
+  const int configured_timeout =
+      qEnvironmentVariableIntValue("PJ_AIRCRAFT_KNOWLEDGE_ANALYSIS_TIMEOUT_MS", &timeout_ok);
+  const int timeout_ms = timeout_ok && configured_timeout >= 1000 ? configured_timeout : 300000;
+  if (!analysis_runner_->start(context, runtime, timeout_ms)) {
+    updateAnalysisState();
+  }
+}
+
+void AircraftKnowledgeWidget::cancelAnalysis() {
+  analysis_runner_->cancel();
+  updateAnalysisState();
+}
+
+void AircraftKnowledgeWidget::onAnalysisFinished(const AnalysisOutcome& outcome) {
+  last_analysis_ = outcome;
+  analysis_saved_ = false;
+  ui_->analysisOwnerLabel->setText(
+      tr("任务归属：%1 / %2 / %3\nRun ID：%4")
+          .arg(
+              outcome.context.aircraft_name, outcome.context.log_title,
+              analysisActionDisplayName(outcome.context.action), outcome.context.run_id));
+  ui_->analysisProgress->setVisible(false);
+
+  if (outcome.status == AnalysisOutcomeStatus::kSuccess) {
+    ui_->analysisPreview->setMarkdown(analysisReportMarkdown(outcome));
+    ui_->analysisStateLabel->setText(tr("成功，待保存"));
+    ui_->contentTabs->setCurrentWidget(ui_->analysisTab);
+  } else if (outcome.status == AnalysisOutcomeStatus::kCancelled) {
+    ui_->analysisPreview->setMarkdown(
+        tr("### 分析已取消\n\n任务 `%1` 已由用户取消，没有生成可保存结果。")
+            .arg(outcome.context.run_id));
+    ui_->analysisStateLabel->setText(tr("已取消"));
+  } else {
+    QString detail = outcome.error;
+    if (!outcome.diagnostics.trimmed().isEmpty()) {
+      detail += QStringLiteral("\n\n### 诊断输出\n\n```text\n") + outcome.diagnostics +
+                QStringLiteral("\n```");
+    }
+    ui_->analysisPreview->setMarkdown(
+        tr("### 分析失败\n\n任务 `%1`\n\n%2").arg(outcome.context.run_id, detail));
+    ui_->analysisStateLabel->setText(tr("失败"));
+    ui_->contentTabs->setCurrentWidget(ui_->analysisTab);
+  }
+  updateAnalysisState();
+}
+
+void AircraftKnowledgeWidget::updateAnalysisState() {
+  if (!analysis_runner_) {
+    return;
+  }
+  const bool running = analysis_runner_->isRunning();
+  const bool has_log = currentAircraft() != nullptr && selectedLog() != nullptr;
+  ui_->qualityAnalysisButton->setEnabled(has_log && !running);
+  ui_->fftAnalysisButton->setEnabled(has_log && !running);
+  ui_->cancelAnalysisButton->setEnabled(running);
+  ui_->saveAnalysisButton->setEnabled(
+      !running && last_analysis_.has_value() &&
+      last_analysis_->status == AnalysisOutcomeStatus::kSuccess && !analysis_saved_);
+  if (running) {
+    ui_->analysisProgress->setVisible(true);
+  }
+}
+
+bool AircraftKnowledgeWidget::saveAnalysisResult() {
+  if (!last_analysis_ || last_analysis_->status != AnalysisOutcomeStatus::kSuccess) {
+    return false;
+  }
+  if (analysis_saved_) {
+    updateStatus(tr("该分析结果已保存，原报告不会被覆盖。"));
+    return true;
+  }
+  if (!maybeSaveCurrent()) {
+    return false;
+  }
+
+  const AnalysisOutcome& outcome = *last_analysis_;
+  QString output_directory;
+  QString error;
+  if (!saveAnalysisArtifacts(outcome.context.project_root, outcome, output_directory, error)) {
+    QMessageBox::critical(this, tr("保存分析记录失败"), error);
+    ui_->analysisPreview->setMarkdown(
+        tr("### 保存失败，结果仍在内存中\n\n%1\n\n可修复目录权限或冲突后再次点击“保存分析记录”。")
+            .arg(error));
+    updateStatus(tr("分析结果保存失败，内存结果未丢弃。"));
+    return false;
+  }
+
+  ProjectLoadResult loaded = ProjectStore::loadProject(outcome.context.project_root);
+  if (!loaded.project) {
+    QMessageBox::critical(this, tr("追加分析链接失败"), loaded.error);
+    return false;
+  }
+  AircraftRecord* owner = nullptr;
+  for (AircraftRecord& candidate : loaded.project->aircraft) {
+    if (candidate.id == outcome.context.aircraft_id) {
+      owner = &candidate;
+      break;
+    }
+  }
+  if (owner == nullptr) {
+    QMessageBox::critical(
+        this, tr("追加分析链接失败"),
+        tr("原任务所属飞机已不存在：%1").arg(outcome.context.aircraft_id));
+    return false;
+  }
+
+  QString document;
+  if (!ProjectStore::loadAircraftDocument(*loaded.project, *owner, document, error)) {
+    QMessageBox::critical(this, tr("读取原飞机档案失败"), error);
+    return false;
+  }
+  const QString relative_link =
+      QStringLiteral("[analysis/%1/report.md](../analysis/%1/report.md)").arg(outcome.context.run_id);
+  if (!document.contains(relative_link)) {
+    if (!document.endsWith(u'\n')) {
+      document += u'\n';
+    }
+    document += analysisLinkMarkdown(outcome);
+    if (!ProjectStore::saveAircraftDocument(*loaded.project, *owner, document, error)) {
+      QMessageBox::critical(this, tr("追加分析链接失败"), error);
+      return false;
+    }
+  }
+
+  if (project_ && QFileInfo(project_->root_path).absoluteFilePath() ==
+                     QFileInfo(outcome.context.project_root).absoluteFilePath() &&
+      currentAircraft() != nullptr && currentAircraft()->id == outcome.context.aircraft_id) {
+    {
+      const QSignalBlocker blocker(ui_->markdownEditor);
+      ui_->markdownEditor->setPlainText(document);
+    }
+    source_text_ = document;
+    dirty_ = false;
+    recovery_timer_.stop();
+    (void)ProjectStore::clearRecoveryDraft(project_->root_path, *currentAircraft());
+    updatePreview();
+    updateActions();
+  }
+  analysis_saved_ = true;
+  updateAnalysisState();
+  ui_->analysisStateLabel->setText(tr("已保存，待人工复核"));
+  updateStatus(tr("分析记录已保存：%1").arg(output_directory));
+  return true;
+}
+
 void AircraftKnowledgeWidget::setProject(
     std::optional<Project> project, const QString& requested_aircraft_id) {
   recovery_timer_.stop();
@@ -678,6 +923,7 @@ void AircraftKnowledgeWidget::updateActions() {
   ui_->relinkLogButton->setEnabled(has_aircraft && log_row >= 0);
   ui_->removeLogButton->setEnabled(has_aircraft && log_row >= 0);
   ui_->saveButton->setText(dirty_ ? tr("保存 *") : tr("保存"));
+  updateAnalysisState();
 }
 
 void AircraftKnowledgeWidget::updateLogTable() {
