@@ -1,0 +1,14 @@
+{
+  "id": "aircraft-knowledge",
+  "name": "飞机产品知识库",
+  "version": "0.1.0",
+  "min_sdk_required": "0.39.0",
+  "qt_modules": ["Core", "Gui", "Widgets"],
+  "widgets": [
+    {
+      "type": "knowledge-base",
+      "name": "飞机产品知识库",
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><path fill=\"currentColor\" d=\"M3 4.5A2.5 2.5 0 0 1 5.5 2H21v17H5.5A1.5 1.5 0 0 0 4 20.5v1h17v.5H3V4.5Zm3 0V17h13V4H6v.5Zm3 3h7v2H9v-2Zm0 4h7v2H9v-2Z\"/></svg>"
+    }
+  ]
+}

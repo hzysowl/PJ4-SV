@@ -669,9 +669,8 @@ void CurveListPanel::refreshForcedMarks() {
   QSet<QString> paths;
   for (const auto& [dataset_id, dataset_name] : catalog_->datasets()) {
     for (const QString& topic : tracker_->forcedTopics(dataset_id)) {
-      paths.insert(
-          CurveTreeView::treePathFromCurvePath(
-              CurveTreeView::CurvePath{.key = {}, .dataset = dataset_name, .topic = topic, .field = {}}));
+      paths.insert(CurveTreeView::treePathFromCurvePath(
+          CurveTreeView::CurvePath{.key = {}, .dataset = dataset_name, .topic = topic, .field = {}}));
     }
   }
   tree_view_->setForcedTopicPaths(paths);
@@ -858,11 +857,15 @@ void CurveListPanel::onTreeContextMenu(const QPoint& pos) {
   // Reload/Replace need exactly one file-backed dataset: a stream has no source to re-read.
   const bool single_file_backed = dataset_ids.size() == 1 && source_path_resolver_ != nullptr &&
                                   !source_path_resolver_(dataset_ids.front()).isEmpty();
+  const bool source_dialog_available = single_file_backed && dialog_availability_resolver_ != nullptr &&
+                                       dialog_availability_resolver_(dataset_ids.front());
   QPushButton* info_button = add_item(u":/resources/svg/diag_info.svg"_s, tr("Info"), false, dataset_ids.size() == 1);
   QPushButton* merge_button = add_item(u":/resources/svg/merge.svg"_s, tr("Merge"), false, dataset_ids.size() >= 2);
   QPushButton* reload_button = add_item(u":/resources/svg/replay.svg"_s, tr("Reload"), false, single_file_backed);
   QPushButton* replace_button =
       add_item(u":/resources/svg/compare_arrows.svg"_s, tr("Replace"), false, single_file_backed);
+  QPushButton* source_dialog_button =
+      add_item(u":/resources/svg/tune.svg"_s, tr("Source dialog..."), false, source_dialog_available);
   // Always enabled: a dataset without marker rules makes it a no-op, and Manual mode
   // has no other way to run a stale rule.
   QPushButton* refresh_derived_button =
@@ -883,6 +886,7 @@ void CurveListPanel::onTreeContextMenu(const QPoint& pos) {
   on_click(merge_button, [this, dataset_ids]() { emit mergeDatasetsRequested(dataset_ids); });
   on_click(reload_button, [this, first]() { emit reloadDatasetRequested(first); });
   on_click(replace_button, [this, first]() { emit replaceDatasetRequested(first); });
+  on_click(source_dialog_button, [this, first]() { emit sourceDialogRequested(first); });
   on_click(refresh_derived_button, [this, dataset_ids]() { emit refreshDerivedRequested(dataset_ids); });
   on_click(remove_button, [this, dataset_ids]() { emit removeDatasetsRequested(dataset_ids); });
 

@@ -25,6 +25,7 @@ struct MarkerPaintData {
   bool has_value = false;
   QColor color;
   std::string_view label;
+  int label_lane = 0;
 };
 
 [[nodiscard]] QColor markerSeverityColor(sdk::MarkerSeverity severity, const sdk::ColorRGBA& override_color);

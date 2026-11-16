@@ -1,0 +1,9 @@
+<RCC>
+  <qresource prefix="/aircraft_knowledge">
+    <file alias="examples/demo-project/project.json">examples/demo-project/project.json</file>
+    <file alias="examples/demo-project/aircraft/demo-dart-01.md">examples/demo-project/aircraft/demo-dart-01.md</file>
+    <file alias="examples/demo-project/aircraft/demo-trainer-02.md">examples/demo-project/aircraft/demo-trainer-02.md</file>
+    <file alias="examples/demo-project/logs/demo-flight.csv">examples/demo-project/logs/demo-flight.csv</file>
+    <file alias="templates/aircraft-template.md">templates/aircraft-template.md</file>
+  </qresource>
+</RCC>

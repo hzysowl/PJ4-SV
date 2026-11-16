@@ -13,6 +13,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# Windows PowerShell 5.1 does not load the ZIP assembly by default. PowerShell
+# 7 does, so this is harmless there and keeps the documented script reusable
+# from either shell.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 $payload = Join-Path $StageDir "packages/io.plotjuggler.application/data"
 if (-not (Test-Path -LiteralPath (Join-Path $payload "bin/PlotJuggler4.exe") -PathType Leaf)) {
   throw "No staged bin/PlotJuggler4.exe under $StageDir. Run build_windows_installer.ps1 first."

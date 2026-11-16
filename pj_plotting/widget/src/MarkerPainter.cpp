@@ -121,11 +121,11 @@ void paintMarker(
         break;  // region fully outside the current view
       }
       QColor fill = color;
-      fill.setAlpha(60);
+      fill.setAlpha(36);
       painter->fillRect(
           QRectF(QPointF(std::min(x0, x1), canvasRect.top()), QPointF(std::max(x0, x1), canvasRect.bottom())), fill);
       QColor edge = color;
-      edge.setAlpha(190);
+      edge.setAlpha(120);
       painter->setPen(QPen(edge, 1.0));
       painter->drawLine(QPointF(x0, canvasRect.top()), QPointF(x0, canvasRect.bottom()));
       painter->drawLine(QPointF(x1, canvasRect.top()), QPointF(x1, canvasRect.bottom()));
@@ -161,8 +161,26 @@ void paintMarker(
           drawPill(painter, tl, text, color, fm);
         }
       } else {
-        // Time event: a full-height vertical line (no value attached).
-        drawTimeLineMarker(painter, x, canvasRect, m.label, color, fm);
+        // Time events use a short top tick and a horizontal lane label. A
+        // full-height line made dense EV/ERR/MSG logs obscure the curves.
+        if (x < canvasRect.left() || x > canvasRect.right()) {
+          break;
+        }
+        painter->setPen(QPen(color, 1.5));
+        painter->drawLine(QPointF(x, canvasRect.top()), QPointF(x, canvasRect.top() + 9.0));
+        if (!m.label.empty()) {
+          const QString text = QString::fromUtf8(m.label.data(), static_cast<qsizetype>(m.label.size()));
+          const QSizeF sz = pillSize(fm, text);
+          double left = x + 5.0;
+          if (left + sz.width() > canvasRect.right()) {
+            left = x - sz.width() - 5.0;
+          }
+          const double top = canvasRect.top() + 4.0 + std::max(0, m.label_lane) * (sz.height() + 3.0);
+          const QPointF tl = clampPill(QPointF(left, top), sz, canvasRect);
+          QColor label_color = color;
+          label_color.setAlpha(205);
+          drawPill(painter, tl, text, label_color, fm);
+        }
       }
       break;
     }

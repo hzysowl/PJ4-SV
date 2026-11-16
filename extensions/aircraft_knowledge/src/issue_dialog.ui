@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>IssueDialog</class>
+ <widget class="QDialog" name="IssueDialog">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>720</width>
+    <height>700</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>添加问题记录</string>
+  </property>
+  <layout class="QVBoxLayout" name="layout">
+   <item>
+    <widget class="QLabel" name="hintLabel">
+     <property name="text">
+      <string>问题卡会追加到当前飞机的 Markdown 文档。未知内容可保留“待补充”，不要填写未经证实的结论。</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QFormLayout" name="metadataLayout">
+     <item row="0" column="0">
+      <widget class="QLabel" name="titleLabel">
+       <property name="text">
+        <string>问题标题</string>
+       </property>
+      </widget>
+     </item>
+     <item row="0" column="1">
+      <widget class="QLineEdit" name="titleEdit">
+       <property name="placeholderText">
+        <string>例如：巡航阶段俯仰角周期性波动</string>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="0">
+      <widget class="QLabel" name="severityLabel">
+       <property name="text">
+        <string>严重程度</string>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="1">
+      <widget class="QComboBox" name="severityCombo">
+       <item>
+        <property name="text">
+         <string>待补充</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>提示</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>一般</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>严重</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>安全相关</string>
+        </property>
+       </item>
+      </widget>
+     </item>
+     <item row="2" column="0">
+      <widget class="QLabel" name="statusLabel">
+       <property name="text">
+        <string>状态</string>
+       </property>
+      </widget>
+     </item>
+     <item row="2" column="1">
+      <widget class="QComboBox" name="statusCombo">
+       <item>
+        <property name="text">
+         <string>待分析</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>分析中</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>已验证</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>已关闭</string>
+        </property>
+       </item>
+      </widget>
+     </item>
+     <item row="3" column="0">
+      <widget class="QLabel" name="logLabel">
+       <property name="text">
+        <string>关联日志</string>
+       </property>
+      </widget>
+     </item>
+     <item row="3" column="1">
+      <widget class="QComboBox" name="logCombo"/>
+     </item>
+     <item row="4" column="0">
+      <widget class="QLabel" name="observedAtLabel">
+       <property name="text">
+        <string>观测时间</string>
+       </property>
+      </widget>
+     </item>
+     <item row="4" column="1">
+      <widget class="QLineEdit" name="observedAtEdit">
+       <property name="placeholderText">
+        <string>可填写日期时间或日志相对时间；未知则留空</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="phenomenonGroup">
+     <property name="title">
+      <string>现象</string>
+     </property>
+     <layout class="QVBoxLayout" name="phenomenonLayout">
+      <item>
+       <widget class="QPlainTextEdit" name="phenomenonEdit">
+        <property name="placeholderText">
+         <string>只记录观察到的事实、条件和复现步骤。</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="analysisGroup">
+     <property name="title">
+      <string>分析与证据</string>
+     </property>
+     <layout class="QVBoxLayout" name="analysisLayout">
+      <item>
+       <widget class="QPlainTextEdit" name="analysisEdit">
+        <property name="placeholderText">
+         <string>记录关联日志、参数、时间区间和推断逻辑。</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="conclusionGroup">
+     <property name="title">
+      <string>处理与结论</string>
+     </property>
+     <layout class="QVBoxLayout" name="conclusionLayout">
+      <item>
+       <widget class="QPlainTextEdit" name="conclusionEdit">
+        <property name="placeholderText">
+         <string>未验证时请写“待补充”或明确标注为假设。</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QDialogButtonBox" name="buttonBox">
+     <property name="standardButtons">
+      <set>QDialogButtonBox::Cancel|QDialogButtonBox::Ok</set>
+     </property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

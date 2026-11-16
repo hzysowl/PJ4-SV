@@ -34,6 +34,12 @@ if(NOT DEFINED CMAKE_INSTALL_RPATH)
     endif()
 endif()
 
+if(MSVC)
+    # 强制 MSVC 使用 UTF-8 解析源文件，解决 C4819
+    add_compile_options("$<$<COMPILE_LANGUAGE:C>:/utf-8>")
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
+endif()
+
 # Packaging channel stamped into the anonymous telemetry ping. A channel token
 # (like gcc_64/msvc2022_64), not a version — deliberately NOT in versions.env.
 set(PJ_INSTALLATION "source" CACHE STRING "Packaging channel: source, appimage, deb, windows, macos, or conda")
@@ -461,6 +467,22 @@ add_subdirectory(pj_log)
 
 if(PJ4_BUILD_APP)
     add_subdirectory(pj_app)
+endif()
+
+# Optional bundled desktop extension. APBin decoding stays out of the host
+# modules: this target is a normal PJ4 DataSource/Dialog DSO and is loaded like
+# any other extension with --plugin-dir <build>/pj4_plugins/<config>.
+option(PJ_BUILD_DATALOAD_APBIN "Build the ArduPilot DataFlash BIN extension" ON)
+if(PJ_BUILD_DATALOAD_APBIN AND NOT EMSCRIPTEN)
+    add_subdirectory(pj_app/plugins/DataLoadAPBin)
+endif()
+
+# Optional aircraft product knowledge-base trial extension. This remains a
+# normal Widget DSO so the host stays domain-neutral and the product data never
+# enters the application installation tree.
+option(PJ_BUILD_AIRCRAFT_KNOWLEDGE "Build the aircraft knowledge-base trial extension" ON)
+if(PJ_BUILD_AIRCRAFT_KNOWLEDGE AND PJ4_BUILD_APP AND NOT EMSCRIPTEN)
+    add_subdirectory(extensions/aircraft_knowledge)
 endif()
 
 # External GPL render helper (separate executable; PlotJuggler links none of it).

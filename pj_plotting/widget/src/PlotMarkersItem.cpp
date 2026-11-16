@@ -168,18 +168,34 @@ void PlotMarkersItem::drawTopic(
   // (per paint, NOT baked into the decode cache — the shift can change while the
   // payload uid does not) so markers land on the merged clock like their curves.
   const Timestamp stamp_shift = entry->payload_stamp_shift;
+  std::vector<double> lane_right(3, -std::numeric_limits<double>::max());
   for (const sdk::PlotMarker& m : slot.markers.markers) {
+    const double x0 = rawToDisplaySeconds(m.t_start + stamp_shift, offset).value;
+    int label_lane = 0;
+    if (m.kind == sdk::MarkerKind::kEvent && !m.has_value && !m.label.empty()) {
+      const double x = xMap.transform(x0);
+      const QString label = QString::fromUtf8(m.label.data(), static_cast<qsizetype>(m.label.size()));
+      const double right = x + fm.horizontalAdvance(label) + 16.0;
+      const auto available = std::ranges::find_if(lane_right, [x](double lane_end) { return x > lane_end + 6.0; });
+      if (available != lane_right.end()) {
+        label_lane = static_cast<int>(std::distance(lane_right.begin(), available));
+      } else {
+        label_lane = static_cast<int>(std::distance(lane_right.begin(), std::ranges::min_element(lane_right)));
+      }
+      lane_right[static_cast<size_t>(label_lane)] = right;
+    }
     paintMarker(
         painter, xMap, yMap, canvasRect, fm,
         MarkerPaintData{
             .kind = m.kind,
-            .x0 = rawToDisplaySeconds(m.t_start + stamp_shift, offset).value,
+            .x0 = x0,
             .x1 = rawToDisplaySeconds(m.t_end + stamp_shift, offset).value,
             .y0 = m.value_low,
             .y1 = m.value_high,
             .has_value = m.has_value,
             .color = markerSeverityColor(m.severity, m.color),
             .label = m.label,
+            .label_lane = label_lane,
         });
   }
 }
