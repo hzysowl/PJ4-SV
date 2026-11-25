@@ -4,8 +4,8 @@
     <Tab id="aircraft-knowledge-tab" containers="1">
       <Container>
         <DockArea id="aircraft-knowledge-area" name="飞机产品知识库">
-          <CustomWidget plugin="aircraft-knowledge" type="knowledge-base" plugin_version="0.2.0">
-            <config><![CDATA[{"tab_index":0}]]></config>
+          <CustomWidget plugin="aircraft-knowledge" type="knowledge-base" plugin_version="0.6.0">
+            <config><![CDATA[{"tab_index":5,"assistant_state":{"scope_expanded":false,"sidebar_visible":true,"splitter_sizes":[720,400],"message_id":""}}]]></config>
           </CustomWidget>
         </DockArea>
       </Container>

@@ -37,6 +37,221 @@ QString normalizedName(QString value) {
   return value.simplified();
 }
 
+QStringList stringListFromJson(const QJsonValue& value) {
+  QStringList result;
+  for (const QJsonValue& item : value.toArray()) {
+    const QString text = item.toString().trimmed();
+    if (!text.isEmpty() && !result.contains(text)) {
+      result.append(text);
+    }
+  }
+  return result;
+}
+
+QJsonArray stringListJson(const QStringList& values) {
+  QJsonArray result;
+  for (const QString& value : values) {
+    result.append(value);
+  }
+  return result;
+}
+
+QJsonObject configurationToJson(const ConfigurationSnapshot& configuration) {
+  return {
+      {u"id"_s, configuration.id},
+      {u"name"_s, configuration.name},
+      {u"created_at"_s, configuration.created_at},
+      {u"firmware"_s, configuration.firmware},
+      {u"power_and_energy"_s, configuration.power_and_energy},
+      {u"sensors"_s, configuration.sensors},
+      {u"channel_functions"_s, configuration.channel_functions},
+      {u"notes"_s, configuration.notes},
+      {u"parameters"_s, configuration.parameters},
+  };
+}
+
+ConfigurationSnapshot configurationFromJson(const QJsonObject& object) {
+  ConfigurationSnapshot configuration;
+  configuration.id = object.value(u"id"_s).toString();
+  configuration.name = object.value(u"name"_s).toString();
+  configuration.created_at = object.value(u"created_at"_s).toString();
+  configuration.firmware = object.value(u"firmware"_s).toString();
+  configuration.power_and_energy = object.value(u"power_and_energy"_s).toString();
+  configuration.sensors = object.value(u"sensors"_s).toString();
+  configuration.channel_functions = object.value(u"channel_functions"_s).toString();
+  configuration.notes = object.value(u"notes"_s).toString();
+  configuration.parameters = object.value(u"parameters"_s).toObject();
+  return configuration;
+}
+
+QJsonObject sortieToJson(const SortieRecord& sortie) {
+  return {
+      {u"id"_s, sortie.id},
+      {u"title"_s, sortie.title},
+      {u"started_at"_s, sortie.started_at},
+      {u"environment"_s, sortie.environment},
+      {u"configuration_id"_s, sortie.configuration_id},
+      {u"notes"_s, sortie.notes},
+      {u"log_ids"_s, stringListJson(sortie.log_ids)},
+      {u"tags"_s, stringListJson(sortie.tags)},
+  };
+}
+
+SortieRecord sortieFromJson(const QJsonObject& object) {
+  SortieRecord sortie;
+  sortie.id = object.value(u"id"_s).toString();
+  sortie.title = object.value(u"title"_s).toString();
+  sortie.started_at = object.value(u"started_at"_s).toString();
+  sortie.environment = object.value(u"environment"_s).toString();
+  sortie.configuration_id = object.value(u"configuration_id"_s).toString();
+  sortie.notes = object.value(u"notes"_s).toString();
+  sortie.log_ids = stringListFromJson(object.value(u"log_ids"_s));
+  sortie.tags = stringListFromJson(object.value(u"tags"_s));
+  return sortie;
+}
+
+QJsonObject evidenceToJson(const EvidenceRecord& evidence) {
+  return {
+      {u"id"_s, evidence.id},
+      {u"type"_s, evidence.type},
+      {u"title"_s, evidence.title},
+      {u"created_at"_s, evidence.created_at},
+      {u"log_id"_s, evidence.log_id},
+      {u"run_id"_s, evidence.run_id},
+      {u"report_path"_s, evidence.report_path},
+      {u"time_basis"_s, evidence.time_basis},
+      {u"window_start"_s, evidence.window_start},
+      {u"window_end"_s, evidence.window_end},
+      {u"coverage"_s, evidence.coverage},
+      {u"parser_version"_s, evidence.parser_version},
+      {u"algorithm_version"_s, evidence.algorithm_version},
+      {u"workflow_id"_s, evidence.workflow_id},
+      {u"workflow_version"_s, evidence.workflow_version},
+      {u"review_status"_s, evidence.review_status},
+      {u"signal_ids"_s, stringListJson(evidence.signal_ids)},
+      {u"tags"_s, stringListJson(evidence.tags)},
+      {u"result"_s, evidence.result},
+  };
+}
+
+EvidenceRecord evidenceFromJson(const QJsonObject& object) {
+  EvidenceRecord evidence;
+  evidence.id = object.value(u"id"_s).toString();
+  evidence.type = object.value(u"type"_s).toString();
+  evidence.title = object.value(u"title"_s).toString();
+  evidence.created_at = object.value(u"created_at"_s).toString();
+  evidence.log_id = object.value(u"log_id"_s).toString();
+  evidence.run_id = object.value(u"run_id"_s).toString();
+  evidence.report_path = QDir::fromNativeSeparators(object.value(u"report_path"_s).toString());
+  evidence.time_basis = object.value(u"time_basis"_s).toString();
+  evidence.window_start = object.value(u"window_start"_s).toString();
+  evidence.window_end = object.value(u"window_end"_s).toString();
+  evidence.coverage = object.value(u"coverage"_s).toString();
+  evidence.parser_version = object.value(u"parser_version"_s).toString();
+  evidence.algorithm_version = object.value(u"algorithm_version"_s).toString();
+  evidence.workflow_id = object.value(u"workflow_id"_s).toString();
+  evidence.workflow_version = object.value(u"workflow_version"_s).toString();
+  evidence.review_status = object.value(u"review_status"_s).toString(u"待复核"_s);
+  evidence.signal_ids = stringListFromJson(object.value(u"signal_ids"_s));
+  evidence.tags = stringListFromJson(object.value(u"tags"_s));
+  evidence.result = object.value(u"result"_s).toObject();
+  return evidence;
+}
+
+QJsonObject issueToJson(const IssueRecord& issue) {
+  return {
+      {u"id"_s, issue.id},
+      {u"title"_s, issue.title},
+      {u"created_at"_s, issue.created_at},
+      {u"updated_at"_s, issue.updated_at},
+      {u"status"_s, issue.status},
+      {u"observation"_s, issue.observation},
+      {u"hypothesis"_s, issue.hypothesis},
+      {u"supporting_evidence_ids"_s, stringListJson(issue.supporting_evidence_ids)},
+      {u"opposing_evidence_ids"_s, stringListJson(issue.opposing_evidence_ids)},
+      {u"modification_ids"_s, stringListJson(issue.modification_ids)},
+      {u"retest_ids"_s, stringListJson(issue.retest_ids)},
+      {u"tags"_s, stringListJson(issue.tags)},
+      {u"status_history"_s, issue.status_history},
+  };
+}
+
+IssueRecord issueFromJson(const QJsonObject& object) {
+  IssueRecord issue;
+  issue.id = object.value(u"id"_s).toString();
+  issue.title = object.value(u"title"_s).toString();
+  issue.created_at = object.value(u"created_at"_s).toString();
+  issue.updated_at = object.value(u"updated_at"_s).toString();
+  issue.status = object.value(u"status"_s).toString(u"待复核"_s);
+  issue.observation = object.value(u"observation"_s).toString();
+  issue.hypothesis = object.value(u"hypothesis"_s).toString();
+  issue.supporting_evidence_ids =
+      stringListFromJson(object.value(u"supporting_evidence_ids"_s));
+  issue.opposing_evidence_ids =
+      stringListFromJson(object.value(u"opposing_evidence_ids"_s));
+  issue.modification_ids =
+      stringListFromJson(object.value(u"modification_ids"_s));
+  issue.retest_ids = stringListFromJson(object.value(u"retest_ids"_s));
+  issue.tags = stringListFromJson(object.value(u"tags"_s));
+  issue.status_history = object.value(u"status_history"_s).toArray();
+  return issue;
+}
+
+QJsonObject modificationToJson(const ModificationRecord& modification) {
+  return {
+      {u"id"_s, modification.id},
+      {u"title"_s, modification.title},
+      {u"created_at"_s, modification.created_at},
+      {u"description"_s, modification.description},
+      {u"configuration_id"_s, modification.configuration_id},
+      {u"implemented_version"_s, modification.implemented_version},
+      {u"issue_ids"_s, stringListJson(modification.issue_ids)},
+      {u"tags"_s, stringListJson(modification.tags)},
+  };
+}
+
+ModificationRecord modificationFromJson(const QJsonObject& object) {
+  ModificationRecord modification;
+  modification.id = object.value(u"id"_s).toString();
+  modification.title = object.value(u"title"_s).toString();
+  modification.created_at = object.value(u"created_at"_s).toString();
+  modification.description = object.value(u"description"_s).toString();
+  modification.configuration_id = object.value(u"configuration_id"_s).toString();
+  modification.implemented_version =
+      object.value(u"implemented_version"_s).toString();
+  modification.issue_ids = stringListFromJson(object.value(u"issue_ids"_s));
+  modification.tags = stringListFromJson(object.value(u"tags"_s));
+  return modification;
+}
+
+QJsonObject retestToJson(const RetestRecord& retest) {
+  return {
+      {u"id"_s, retest.id},
+      {u"title"_s, retest.title},
+      {u"created_at"_s, retest.created_at},
+      {u"sortie_id"_s, retest.sortie_id},
+      {u"configuration_id"_s, retest.configuration_id},
+      {u"result"_s, retest.result},
+      {u"notes"_s, retest.notes},
+      {u"evidence_ids"_s, stringListJson(retest.evidence_ids)},
+      {u"tags"_s, stringListJson(retest.tags)},
+  };
+}
+
+RetestRecord retestFromJson(const QJsonObject& object) {
+  RetestRecord retest;
+  retest.id = object.value(u"id"_s).toString();
+  retest.title = object.value(u"title"_s).toString();
+  retest.created_at = object.value(u"created_at"_s).toString();
+  retest.sortie_id = object.value(u"sortie_id"_s).toString();
+  retest.configuration_id = object.value(u"configuration_id"_s).toString();
+  retest.result = object.value(u"result"_s).toString();
+  retest.notes = object.value(u"notes"_s).toString();
+  retest.evidence_ids = stringListFromJson(object.value(u"evidence_ids"_s));
+  retest.tags = stringListFromJson(object.value(u"tags"_s));
+  return retest;
+}
+
 bool sameName(const QString& lhs, const QString& rhs) {
   return normalizedName(lhs).compare(normalizedName(rhs), Qt::CaseInsensitive) == 0;
 }
@@ -100,11 +315,41 @@ QJsonObject aircraftToJson(const AircraftRecord& aircraft) {
   for (const LogReference& log : aircraft.logs) {
     logs.append(logToJson(log));
   }
+  QJsonArray configurations;
+  for (const ConfigurationSnapshot& value : aircraft.configurations) {
+    configurations.append(configurationToJson(value));
+  }
+  QJsonArray sorties;
+  for (const SortieRecord& value : aircraft.sorties) {
+    sorties.append(sortieToJson(value));
+  }
+  QJsonArray evidence;
+  for (const EvidenceRecord& value : aircraft.evidence) {
+    evidence.append(evidenceToJson(value));
+  }
+  QJsonArray issues;
+  for (const IssueRecord& value : aircraft.issues) {
+    issues.append(issueToJson(value));
+  }
+  QJsonArray modifications;
+  for (const ModificationRecord& value : aircraft.modifications) {
+    modifications.append(modificationToJson(value));
+  }
+  QJsonArray retests;
+  for (const RetestRecord& value : aircraft.retests) {
+    retests.append(retestToJson(value));
+  }
   return {
       {u"id"_s, aircraft.id},
       {u"name"_s, aircraft.name},
       {u"document"_s, aircraft.document},
       {u"logs"_s, logs},
+      {u"configurations"_s, configurations},
+      {u"sorties"_s, sorties},
+      {u"evidence"_s, evidence},
+      {u"issues"_s, issues},
+      {u"modifications"_s, modifications},
+      {u"retests"_s, retests},
   };
 }
 
@@ -117,6 +362,37 @@ AircraftRecord aircraftFromJson(const QJsonObject& object) {
   for (const QJsonValue& value : logs) {
     if (value.isObject()) {
       aircraft.logs.push_back(logFromJson(value.toObject()));
+    }
+  }
+  for (const QJsonValue& value :
+       object.value(u"configurations"_s).toArray()) {
+    if (value.isObject()) {
+      aircraft.configurations.push_back(configurationFromJson(value.toObject()));
+    }
+  }
+  for (const QJsonValue& value : object.value(u"sorties"_s).toArray()) {
+    if (value.isObject()) {
+      aircraft.sorties.push_back(sortieFromJson(value.toObject()));
+    }
+  }
+  for (const QJsonValue& value : object.value(u"evidence"_s).toArray()) {
+    if (value.isObject()) {
+      aircraft.evidence.push_back(evidenceFromJson(value.toObject()));
+    }
+  }
+  for (const QJsonValue& value : object.value(u"issues"_s).toArray()) {
+    if (value.isObject()) {
+      aircraft.issues.push_back(issueFromJson(value.toObject()));
+    }
+  }
+  for (const QJsonValue& value : object.value(u"modifications"_s).toArray()) {
+    if (value.isObject()) {
+      aircraft.modifications.push_back(modificationFromJson(value.toObject()));
+    }
+  }
+  for (const QJsonValue& value : object.value(u"retests"_s).toArray()) {
+    if (value.isObject()) {
+      aircraft.retests.push_back(retestFromJson(value.toObject()));
     }
   }
   return aircraft;
@@ -139,7 +415,7 @@ QByteArray serialiseProject(const Project& project) {
 }
 
 bool validateProject(const Project& project, const QString& root_path, QString& error) {
-  if (project.schema_version != kProjectSchemaVersion) {
+  if (project.schema_version < 1 || project.schema_version > kProjectSchemaVersion) {
     error = QObject::tr("不支持项目 schema_version=%1，本版本支持 %2。")
                 .arg(project.schema_version)
                 .arg(kProjectSchemaVersion);
@@ -172,6 +448,47 @@ bool validateProject(const Project& project, const QString& root_path, QString& 
         if (!safeProjectPath(root_path, log.path, absolute_log, error)) {
           return false;
         }
+      }
+    }
+
+    QSet<QString> record_ids;
+    const auto unique_id = [&](const QString& id, const QString& kind) {
+      if (id.trimmed().isEmpty() || record_ids.contains(id)) {
+        error = QObject::tr("飞机“%1”存在缺失或重复的%2 ID：%3")
+                    .arg(aircraft.name, kind, id);
+        return false;
+      }
+      record_ids.insert(id);
+      return true;
+    };
+    for (const ConfigurationSnapshot& value : aircraft.configurations) {
+      if (!unique_id(value.id, QObject::tr("配置"))) {
+        return false;
+      }
+    }
+    for (const SortieRecord& value : aircraft.sorties) {
+      if (!unique_id(value.id, QObject::tr("架次"))) {
+        return false;
+      }
+    }
+    for (const EvidenceRecord& value : aircraft.evidence) {
+      if (!unique_id(value.id, QObject::tr("证据"))) {
+        return false;
+      }
+    }
+    for (const IssueRecord& value : aircraft.issues) {
+      if (!unique_id(value.id, QObject::tr("问题"))) {
+        return false;
+      }
+    }
+    for (const ModificationRecord& value : aircraft.modifications) {
+      if (!unique_id(value.id, QObject::tr("修改"))) {
+        return false;
+      }
+    }
+    for (const RetestRecord& value : aircraft.retests) {
+      if (!unique_id(value.id, QObject::tr("复测"))) {
+        return false;
       }
     }
   }
@@ -217,6 +534,7 @@ ProjectLoadResult ProjectStore::loadProject(const QString& root_path) {
 
   QJsonParseError parse_error;
   const QJsonDocument json = QJsonDocument::fromJson(file.readAll(), &parse_error);
+  file.close();
   if (parse_error.error != QJsonParseError::NoError || !json.isObject()) {
     result.error = QObject::tr("项目文件不是有效 JSON：%1（偏移 %2）")
                        .arg(parse_error.errorString())
@@ -240,6 +558,16 @@ ProjectLoadResult ProjectStore::loadProject(const QString& root_path) {
 
   if (!validateProject(project, root_path, result.error)) {
     return result;
+  }
+  if (project.schema_version == 1) {
+    project.schema_version = kProjectSchemaVersion;
+    if (!atomicWriteUtf8(
+            QDir(root_path).filePath(QString::fromLatin1(kProjectFile)),
+            serialiseProject(project), result.error)) {
+      result.error =
+          QObject::tr("项目从 schema 1 迁移到 schema 2 失败：%1").arg(result.error);
+      return result;
+    }
   }
   result.project = std::move(project);
   return result;
@@ -433,6 +761,398 @@ bool ProjectStore::clearRecoveryDraft(const QString& root_path, const AircraftRe
   return !QFileInfo::exists(path) || QFile::remove(path);
 }
 
+bool ProjectStore::transitionIssue(
+    Project& project, const QString& root_path, const QString& aircraft_id,
+    const QString& issue_id, const QString& target_status,
+    const QString& note, QString& error) {
+  AircraftRecord* owner = nullptr;
+  for (AircraftRecord& aircraft : project.aircraft) {
+    if (aircraft.id == aircraft_id) {
+      owner = &aircraft;
+      break;
+    }
+  }
+  if (owner == nullptr) {
+    error = QObject::tr("问题所属飞机不存在：%1").arg(aircraft_id);
+    return false;
+  }
+  IssueRecord* issue = nullptr;
+  for (IssueRecord& candidate : owner->issues) {
+    if (candidate.id == issue_id) {
+      issue = &candidate;
+      break;
+    }
+  }
+  if (issue == nullptr) {
+    error = QObject::tr("问题记录不存在：%1").arg(issue_id);
+    return false;
+  }
+
+  const bool valid_transition =
+      (issue->status == QStringLiteral("待复核") &&
+       target_status == QStringLiteral("已复核待验证")) ||
+      (issue->status == QStringLiteral("已复核待验证") &&
+       (target_status == QStringLiteral("验证通过") ||
+        target_status == QStringLiteral("验证未通过"))) ||
+      (issue->status == QStringLiteral("验证未通过") &&
+       target_status == QStringLiteral("已复核待验证"));
+  if (!valid_transition) {
+    error = QObject::tr("不允许从“%1”直接变更为“%2”。")
+                .arg(issue->status, target_status);
+    return false;
+  }
+  if (target_status == QStringLiteral("验证通过")) {
+    if (issue->retest_ids.isEmpty()) {
+      error = QObject::tr("验证通过前必须关联至少一条实测复测记录。");
+      return false;
+    }
+    for (const QString& retest_id : issue->retest_ids) {
+      const bool exists = std::ranges::any_of(
+          owner->retests,
+          [&](const RetestRecord& retest) { return retest.id == retest_id; });
+      if (!exists) {
+        error = QObject::tr("关联的复测记录不存在：%1").arg(retest_id);
+        return false;
+      }
+    }
+  }
+
+  const QString now = nowIso();
+  issue->status = target_status;
+  issue->updated_at = now;
+  issue->status_history.append(
+      QJsonObject{
+          {u"status"_s, target_status},
+          {u"at"_s, now},
+          {u"note"_s, note.trimmed()},
+          {u"actor"_s, u"user"_s},
+      });
+  if (!saveProject(project, root_path, error)) {
+    return false;
+  }
+  return true;
+}
+
+bool ProjectStore::undoIssueStatus(
+    Project& project, const QString& root_path, const QString& aircraft_id,
+    const QString& issue_id, QString& error) {
+  AircraftRecord* owner = nullptr;
+  for (AircraftRecord& aircraft : project.aircraft) {
+    if (aircraft.id == aircraft_id) {
+      owner = &aircraft;
+      break;
+    }
+  }
+  if (owner == nullptr) {
+    error = QObject::tr("问题所属飞机不存在：%1").arg(aircraft_id);
+    return false;
+  }
+  IssueRecord* issue = nullptr;
+  for (IssueRecord& candidate : owner->issues) {
+    if (candidate.id == issue_id) {
+      issue = &candidate;
+      break;
+    }
+  }
+  if (issue == nullptr) {
+    error = QObject::tr("问题记录不存在：%1").arg(issue_id);
+    return false;
+  }
+  if (issue->status_history.size() < 2) {
+    error = QObject::tr("没有可撤销的状态历史。");
+    return false;
+  }
+  issue->status_history.removeLast();
+  const QJsonObject previous = issue->status_history.last().toObject();
+  issue->status = previous.value(u"status"_s).toString();
+  issue->updated_at = nowIso();
+  issue->status_history.append(
+      QJsonObject{
+          {u"status"_s, issue->status},
+          {u"at"_s, issue->updated_at},
+          {u"note"_s, u"用户撤销上一状态"_s},
+          {u"actor"_s, u"user"_s},
+      });
+  return saveProject(project, root_path, error);
+}
+
+QJsonObject ProjectStore::searchRecords(
+    const AircraftRecord& aircraft, const QString& query, int limit) {
+  const QString needle = query.trimmed();
+  const auto matches = [&](const QStringList& fields) {
+    if (needle.isEmpty()) {
+      return true;
+    }
+    for (const QString& field : fields) {
+      if (field.contains(needle, Qt::CaseInsensitive)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  QJsonArray items;
+  const auto append = [&](const QString& type, const QString& id,
+                          const QString& title, const QString& status,
+                          const QStringList& fields, const QStringList& tags,
+                          const QJsonObject& detail) {
+    const bool tag_match =
+        tags.join(u'\n').contains(needle, Qt::CaseInsensitive);
+    if (items.size() >= limit ||
+        (!needle.isEmpty() && !matches(fields) && !tag_match)) {
+      return;
+    }
+    items.append(
+        QJsonObject{
+            {u"type"_s, type},
+            {u"id"_s, id},
+            {u"title"_s, title},
+            {u"status"_s, status},
+            {u"tags"_s, stringListJson(tags)},
+            {u"detail"_s, detail},
+        });
+  };
+  for (const ConfigurationSnapshot& value : aircraft.configurations) {
+    append(
+        u"configuration"_s, value.id, value.name, u"历史快照"_s,
+        {value.firmware, value.power_and_energy, value.sensors,
+         value.channel_functions, value.notes},
+        {}, configurationToJson(value));
+  }
+  for (const SortieRecord& value : aircraft.sorties) {
+    append(
+        u"sortie"_s, value.id, value.title, u"架次"_s,
+        {value.environment, value.configuration_id, value.notes},
+        value.tags, sortieToJson(value));
+  }
+  for (const EvidenceRecord& value : aircraft.evidence) {
+    append(
+        u"evidence"_s, value.id, value.title, value.review_status,
+        {value.type, value.log_id, value.run_id, value.workflow_id},
+        value.tags, evidenceToJson(value));
+  }
+  for (const IssueRecord& value : aircraft.issues) {
+    append(
+        u"issue"_s, value.id, value.title, value.status,
+        {value.observation, value.hypothesis},
+        value.tags, issueToJson(value));
+  }
+  for (const ModificationRecord& value : aircraft.modifications) {
+    append(
+        u"modification"_s, value.id, value.title, u"已记录"_s,
+        {value.description, value.implemented_version},
+        value.tags, modificationToJson(value));
+  }
+  for (const RetestRecord& value : aircraft.retests) {
+    append(
+        u"retest"_s, value.id, value.title, value.result,
+        {value.notes, value.sortie_id, value.configuration_id},
+        value.tags, retestToJson(value));
+  }
+  return QJsonObject{
+      {u"query"_s, query},
+      {u"count"_s, items.size()},
+      {u"truncated"_s, items.size() >= limit},
+      {u"items"_s, items},
+  };
+}
+
+namespace {
+
+AircraftRecord* mutableAircraft(Project& project, const QString& aircraft_id) {
+  for (AircraftRecord& aircraft : project.aircraft) {
+    if (aircraft.id == aircraft_id) {
+      return &aircraft;
+    }
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+bool ProjectStore::addConfiguration(
+    Project& project, const QString& root_path, const QString& aircraft_id,
+    ConfigurationSnapshot& configuration, QString& error) {
+  AircraftRecord* aircraft = mutableAircraft(project, aircraft_id);
+  if (aircraft == nullptr || configuration.name.trimmed().isEmpty()) {
+    error = QObject::tr("配置快照缺少目标飞机或名称。");
+    return false;
+  }
+  configuration.id = newId("config");
+  configuration.created_at = nowIso();
+  aircraft->configurations.push_back(configuration);
+  if (!saveProject(project, root_path, error)) {
+    aircraft->configurations.removeLast();
+    return false;
+  }
+  return true;
+}
+
+bool ProjectStore::addSortie(
+    Project& project, const QString& root_path, const QString& aircraft_id,
+    SortieRecord& sortie, QString& error) {
+  AircraftRecord* aircraft = mutableAircraft(project, aircraft_id);
+  if (aircraft == nullptr || sortie.title.trimmed().isEmpty()) {
+    error = QObject::tr("架次记录缺少目标飞机或标题。");
+    return false;
+  }
+  if (!sortie.configuration_id.isEmpty()) {
+    const bool exists = std::ranges::any_of(
+        aircraft->configurations, [&](const ConfigurationSnapshot& value) {
+          return value.id == sortie.configuration_id;
+        });
+    if (!exists) {
+      error = QObject::tr("架次绑定的配置快照不存在：%1")
+                  .arg(sortie.configuration_id);
+      return false;
+    }
+  }
+  for (const QString& log_id : sortie.log_ids) {
+    const bool exists = std::ranges::any_of(
+        aircraft->logs,
+        [&](const LogReference& log) { return log.id == log_id; });
+    if (!exists) {
+      error = QObject::tr("架次包含未登记的日志 ID：%1").arg(log_id);
+      return false;
+    }
+  }
+  sortie.id = newId("sortie");
+  if (sortie.started_at.trimmed().isEmpty()) {
+    sortie.started_at = nowIso();
+  }
+  aircraft->sorties.push_back(sortie);
+  if (!saveProject(project, root_path, error)) {
+    aircraft->sorties.removeLast();
+    return false;
+  }
+  return true;
+}
+
+bool ProjectStore::addEvidence(
+    Project& project, const QString& root_path, const QString& aircraft_id,
+    EvidenceRecord& evidence, QString& error) {
+  AircraftRecord* aircraft = mutableAircraft(project, aircraft_id);
+  if (aircraft == nullptr || evidence.run_id.trimmed().isEmpty() ||
+      evidence.log_id.trimmed().isEmpty()) {
+    error = QObject::tr("证据缺少目标飞机、运行 ID 或日志身份。");
+    return false;
+  }
+  const bool log_exists = std::ranges::any_of(
+      aircraft->logs,
+      [&](const LogReference& log) { return log.id == evidence.log_id; });
+  if (!log_exists) {
+    error = QObject::tr("证据关联了未登记的日志：%1").arg(evidence.log_id);
+    return false;
+  }
+  if (std::ranges::any_of(
+          aircraft->evidence,
+          [&](const EvidenceRecord& value) {
+            return value.run_id == evidence.run_id;
+          })) {
+    return true;
+  }
+  evidence.id = newId("evidence");
+  evidence.created_at = nowIso();
+  evidence.review_status = QStringLiteral("待复核");
+  aircraft->evidence.push_back(evidence);
+  if (!saveProject(project, root_path, error)) {
+    aircraft->evidence.removeLast();
+    return false;
+  }
+  return true;
+}
+
+bool ProjectStore::addIssueRecord(
+    Project& project, const QString& root_path, const QString& aircraft_id,
+    IssueRecord& issue, QString& error) {
+  AircraftRecord* aircraft = mutableAircraft(project, aircraft_id);
+  if (aircraft == nullptr || issue.title.trimmed().isEmpty()) {
+    error = QObject::tr("问题记录缺少目标飞机或标题。");
+    return false;
+  }
+  issue.id = newId("issue");
+  issue.created_at = nowIso();
+  issue.updated_at = issue.created_at;
+  issue.status = QStringLiteral("待复核");
+  issue.status_history.append(
+      QJsonObject{
+          {u"status"_s, issue.status},
+          {u"at"_s, issue.created_at},
+          {u"note"_s, u"用户创建问题记录"_s},
+          {u"actor"_s, u"user"_s},
+      });
+  aircraft->issues.push_back(issue);
+  if (!saveProject(project, root_path, error)) {
+    aircraft->issues.removeLast();
+    return false;
+  }
+  return true;
+}
+
+bool ProjectStore::addModification(
+    Project& project, const QString& root_path, const QString& aircraft_id,
+    ModificationRecord& modification, QString& error) {
+  AircraftRecord* aircraft = mutableAircraft(project, aircraft_id);
+  if (aircraft == nullptr || modification.title.trimmed().isEmpty()) {
+    error = QObject::tr("修改记录缺少目标飞机或标题。");
+    return false;
+  }
+  if (!modification.configuration_id.isEmpty()) {
+    const bool exists = std::ranges::any_of(
+        aircraft->configurations, [&](const ConfigurationSnapshot& value) {
+          return value.id == modification.configuration_id;
+        });
+    if (!exists) {
+      error = QObject::tr("修改关联的配置快照不存在：%1")
+                  .arg(modification.configuration_id);
+      return false;
+    }
+  }
+  modification.id = newId("modification");
+  modification.created_at = nowIso();
+  aircraft->modifications.push_back(modification);
+  if (!saveProject(project, root_path, error)) {
+    aircraft->modifications.removeLast();
+    return false;
+  }
+  return true;
+}
+
+bool ProjectStore::addRetest(
+    Project& project, const QString& root_path, const QString& aircraft_id,
+    RetestRecord& retest, QString& error) {
+  AircraftRecord* aircraft = mutableAircraft(project, aircraft_id);
+  if (aircraft == nullptr || retest.title.trimmed().isEmpty()) {
+    error = QObject::tr("复测记录缺少目标飞机或标题。");
+    return false;
+  }
+  if (!retest.sortie_id.isEmpty()) {
+    const bool exists = std::ranges::any_of(
+        aircraft->sorties,
+        [&](const SortieRecord& value) { return value.id == retest.sortie_id; });
+    if (!exists) {
+      error = QObject::tr("复测关联的架次不存在：%1").arg(retest.sortie_id);
+      return false;
+    }
+  }
+  for (const QString& evidence_id : retest.evidence_ids) {
+    const bool exists = std::ranges::any_of(
+        aircraft->evidence,
+        [&](const EvidenceRecord& value) { return value.id == evidence_id; });
+    if (!exists) {
+      error = QObject::tr("复测关联的证据不存在：%1").arg(evidence_id);
+      return false;
+    }
+  }
+  retest.id = newId("retest");
+  retest.created_at = nowIso();
+  aircraft->retests.push_back(retest);
+  if (!saveProject(project, root_path, error)) {
+    aircraft->retests.removeLast();
+    return false;
+  }
+  return true;
+}
+
 QString ProjectStore::makeAircraftDocument(
     const QString& aircraft_name, const QString& stable_id, const QDateTime& created_at) {
   return QStringLiteral(
@@ -448,6 +1168,8 @@ QString ProjectStore::makeAircraftDocument(
              "- 传感器与执行机构：待补充\n"
              "- 通信链路：待补充\n"
              "- 维护与改装记录：待补充\n\n"
+             "> v0.6 的配置快照、架次、证据、问题、修改和复测以稳定 ID 保存在 "
+             "project.json，并通过“记录与流程”页编辑。\n\n"
              "## 二、问题与经验\n\n"
              "暂无记录。使用“添加问题记录”生成结构化问题卡。\n\n"
              "## 三、分析流程卡\n\n"

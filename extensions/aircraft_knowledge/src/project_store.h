@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include <QDateTime>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 #include <optional>
 
@@ -12,7 +14,7 @@ namespace aircraft_knowledge {
 
 /// Current on-disk project schema. Readers reject unknown newer schemas rather
 /// than silently dropping fields they do not understand.
-inline constexpr int kProjectSchemaVersion = 1;
+inline constexpr int kProjectSchemaVersion = 2;
 
 /// A log file is referenced in place. Internal references are relative to the
 /// project root; external references are absolute and explicitly marked.
@@ -26,6 +28,100 @@ struct LogReference {
   QString notes;
 };
 
+/// An immutable, user-authored configuration snapshot. Parameters stay in a
+/// JSON object so ordinary ArduPilot parameter names do not need schema
+/// changes; unknown information remains absent instead of being fabricated.
+struct ConfigurationSnapshot {
+  QString id;
+  QString name;
+  QString created_at;
+  QString firmware;
+  QString power_and_energy;
+  QString sensors;
+  QString channel_functions;
+  QString notes;
+  QJsonObject parameters;
+};
+
+/// A sortie binds the environment and one historical configuration snapshot.
+struct SortieRecord {
+  QString id;
+  QString title;
+  QString started_at;
+  QString environment;
+  QString configuration_id;
+  QString notes;
+  QStringList log_ids;
+  QStringList tags;
+};
+
+/// A persisted evidence run. The body and raw JSON also live under
+/// evidence/<id>/; this index keeps identity, provenance and review state.
+struct EvidenceRecord {
+  QString id;
+  QString type;
+  QString title;
+  QString created_at;
+  QString log_id;
+  QString run_id;
+  QString report_path;
+  QString time_basis;
+  QString window_start;
+  QString window_end;
+  QString coverage;
+  QString parser_version;
+  QString algorithm_version;
+  QString workflow_id;
+  QString workflow_version;
+  QString review_status = QStringLiteral("待复核");
+  QStringList signal_ids;
+  QStringList tags;
+  QJsonObject result;
+};
+
+struct ModificationRecord {
+  QString id;
+  QString title;
+  QString created_at;
+  QString description;
+  QString configuration_id;
+  QString implemented_version;
+  QStringList issue_ids;
+  QStringList tags;
+};
+
+struct RetestRecord {
+  QString id;
+  QString title;
+  QString created_at;
+  QString sortie_id;
+  QString configuration_id;
+  QString result;
+  QString notes;
+  QStringList evidence_ids;
+  QStringList tags;
+};
+
+/// One structured issue card. Evidence lists are separated into support and
+/// contradiction, not collapsed into a single confidence score.
+struct IssueRecord {
+  QString id;
+  QString title;
+  QString created_at;
+  QString updated_at;
+  QString status = QStringLiteral("待复核");
+  QString observation;
+  QString hypothesis;
+  QStringList supporting_evidence_ids;
+  QStringList opposing_evidence_ids;
+  QStringList modification_ids;
+  QStringList retest_ids;
+  QStringList tags;
+  /// Audit-only history. Entries are {status, at, note}; only a user action may
+  /// append or undo one.
+  QJsonArray status_history;
+};
+
 /// One aircraft owns one Markdown document. Issues and analysis cards live in
 /// that document; project.json stores only identity, routing and log metadata.
 struct AircraftRecord {
@@ -33,6 +129,12 @@ struct AircraftRecord {
   QString name;
   QString document;
   QList<LogReference> logs;
+  QList<ConfigurationSnapshot> configurations;
+  QList<SortieRecord> sorties;
+  QList<EvidenceRecord> evidence;
+  QList<IssueRecord> issues;
+  QList<ModificationRecord> modifications;
+  QList<RetestRecord> retests;
 };
 
 /// An open project. All document and internal-log paths are relative so the
@@ -83,6 +185,35 @@ class ProjectStore {
       const QString& root_path, const AircraftRecord& aircraft, const QString& document, QString& error);
   static std::optional<QString> loadRecoveryDraft(const QString& root_path, const AircraftRecord& aircraft);
   static bool clearRecoveryDraft(const QString& root_path, const AircraftRecord& aircraft);
+
+  static bool transitionIssue(
+      Project& project, const QString& root_path, const QString& aircraft_id,
+      const QString& issue_id, const QString& target_status,
+      const QString& note, QString& error);
+  static bool undoIssueStatus(
+      Project& project, const QString& root_path, const QString& aircraft_id,
+      const QString& issue_id, QString& error);
+  static QJsonObject searchRecords(
+      const AircraftRecord& aircraft, const QString& query,
+      int limit = 40);
+  static bool addConfiguration(
+      Project& project, const QString& root_path, const QString& aircraft_id,
+      ConfigurationSnapshot& configuration, QString& error);
+  static bool addSortie(
+      Project& project, const QString& root_path, const QString& aircraft_id,
+      SortieRecord& sortie, QString& error);
+  static bool addEvidence(
+      Project& project, const QString& root_path, const QString& aircraft_id,
+      EvidenceRecord& evidence, QString& error);
+  static bool addIssueRecord(
+      Project& project, const QString& root_path, const QString& aircraft_id,
+      IssueRecord& issue, QString& error);
+  static bool addModification(
+      Project& project, const QString& root_path, const QString& aircraft_id,
+      ModificationRecord& modification, QString& error);
+  static bool addRetest(
+      Project& project, const QString& root_path, const QString& aircraft_id,
+      RetestRecord& retest, QString& error);
 
   static QString makeAircraftDocument(
       const QString& aircraft_name, const QString& stable_id, const QDateTime& created_at = QDateTime::currentDateTime());

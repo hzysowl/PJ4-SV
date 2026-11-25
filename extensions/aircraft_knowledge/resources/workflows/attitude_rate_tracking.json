@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "id": "attitude_rate_tracking",
+  "version": "1.0.0",
+  "title": "姿态/角速率跟踪",
+  "applicability": ["ArduPilot BIN", "存在 RATE 或对应角速率消息的飞行阶段"],
+  "prerequisites": [
+    "RATE.RDes@-",
+    "RATE.R@-",
+    "RATE.PDes@-",
+    "RATE.P@-",
+    "RATE.YDes@-",
+    "RATE.Y@-"
+  ],
+  "units": {
+    "desired_rate": "deg/s",
+    "actual_rate": "deg/s",
+    "error": "deg/s",
+    "time": "s since first logged TimeUS"
+  },
+  "steps": [
+    {
+      "id": "roll_error",
+      "title": "滚转角速率期望/实际偏差",
+      "type": "expected_actual",
+      "expected_signal_id": "RATE.RDes@-",
+      "actual_signal_id": "RATE.R@-",
+      "tolerance_s": 0.05,
+      "angular": false
+    },
+    {
+      "id": "pitch_error",
+      "title": "俯仰角速率期望/实际偏差",
+      "type": "expected_actual",
+      "expected_signal_id": "RATE.PDes@-",
+      "actual_signal_id": "RATE.P@-",
+      "tolerance_s": 0.05,
+      "angular": false
+    },
+    {
+      "id": "yaw_error",
+      "title": "偏航角速率期望/实际偏差",
+      "type": "expected_actual",
+      "expected_signal_id": "RATE.YDes@-",
+      "actual_signal_id": "RATE.Y@-",
+      "tolerance_s": 0.05,
+      "angular": false
+    },
+    {
+      "id": "rate_gaps",
+      "title": "RATE 消息间隔",
+      "type": "gaps",
+      "signal_id": "RATE.RDes@-"
+    }
+  ],
+  "criteria": [
+    {
+      "id": "manual_review",
+      "description": "误差阈值未提供，必须结合机型、阶段和原始曲线人工判读。"
+    }
+  ],
+  "limitations": [
+    "最近时间戳对齐且不插值，只统计时间容差内的样本。",
+    "RATE 字段间隔不代表整份日志或事故期间完整。"
+  ]
+}

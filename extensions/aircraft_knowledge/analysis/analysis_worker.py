@@ -20,6 +20,7 @@ from typing import Any
 
 
 PROTOCOL_VERSION = 1
+ANALYSIS_SEMANTICS_VERSION = 2
 SMARTTUNE_VERSION = "3.5.0"
 SMARTTUNE_COMMIT = "a8eb189bd0e65280aea245580aa6e385af44a290"
 
@@ -144,6 +145,7 @@ def main() -> int:
         duration = analysis.get("duration_s")
         response = {
             "schema_version": PROTOCOL_VERSION,
+            "analysis_semantics_version": ANALYSIS_SEMANTICS_VERSION,
             "run_id": run_id,
             "status": "ok",
             "action": action,
@@ -182,6 +184,7 @@ def main() -> int:
         emit(
             {
                 "schema_version": PROTOCOL_VERSION,
+                "analysis_semantics_version": ANALYSIS_SEMANTICS_VERSION,
                 "run_id": run_id,
                 "status": "error",
                 "error": {"code": exc.code, "message": exc.message, "hint": exc.hint},
@@ -198,6 +201,7 @@ def main() -> int:
             emit(
                 {
                     "schema_version": PROTOCOL_VERSION,
+                    "analysis_semantics_version": ANALYSIS_SEMANTICS_VERSION,
                     "run_id": run_id,
                     "status": "error",
                     "error": {
@@ -212,6 +216,7 @@ def main() -> int:
         emit(
             {
                 "schema_version": PROTOCOL_VERSION,
+                "analysis_semantics_version": ANALYSIS_SEMANTICS_VERSION,
                 "run_id": run_id,
                 "status": "error",
                 "error": {

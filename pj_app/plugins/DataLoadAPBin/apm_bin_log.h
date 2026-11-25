@@ -59,6 +59,10 @@ struct LoadInfo {
   uint32_t messages_read = 0;
   size_t message_instances = 0;
   size_t message_types = 0;
+  double file_first_time_s = 0.0;
+  double gps_time_offset_s = 0.0;
+  bool gps_synchronized = false;
+  double flight_start_s = 0.0;
   double start_plot_time_s = 0.0;
   double time_offset_s = 0.0;
 };
@@ -130,6 +134,12 @@ class ApmBinLog {
   /// Numeric parameter values at the first decoded message timestamp.
   [[nodiscard]] int64_t parameterTimestampNs() const;
 
+  /// Earliest decoded TimeUS before GPS synchronization or source alignment.
+  [[nodiscard]] double fileFirstTimeSeconds() const;
+
+  /// GPS-derived offset added to the file clock, or zero without GPS sync.
+  [[nodiscard]] double gpsTimeOffsetSeconds() const;
+
   /// Text events in timestamp order, used by the combined event stream.
   [[nodiscard]] const std::vector<TextPoint>& allTextEvents() const {
     return all_text_events_;
@@ -177,6 +187,7 @@ class ApmBinLog {
 
   LoadInfo info_;
   size_t format_count_ = 0;
+  double file_first_time_s_ = 0.0;
   double start_plot_time_s_ = 0.0;
   double time_offset_s_ = 0.0;
 };

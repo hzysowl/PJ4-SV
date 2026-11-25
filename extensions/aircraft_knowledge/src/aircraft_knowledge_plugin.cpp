@@ -7,11 +7,13 @@
 #include <pj_plugins/sdk/widget_plugin_base.hpp>
 
 #include <stdexcept>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "aircraft_knowledge_widget.h"
+#include "pj4_host_data_bridge.h"
 #include "plugin_manifest.hpp"
 
 namespace aircraft_knowledge {
@@ -35,7 +37,10 @@ class AircraftKnowledgePlugin final : public PJ::WidgetPluginBase {
   }
 
   void* createWidget(void* parent) override {
-    widget_ = new AircraftKnowledgeWidget(static_cast<QWidget*>(parent));
+    auto* parent_widget = static_cast<QWidget*>(parent);
+    widget_ = new AircraftKnowledgeWidget(parent_widget);
+    widget_->setPj4DataProvider(
+        std::make_shared<Pj4HostDataBridge>(parent_widget));
     if (!config_json_.empty()) {
       const QJsonDocument document = QJsonDocument::fromJson(QByteArray::fromStdString(config_json_));
       if (document.isObject()) {

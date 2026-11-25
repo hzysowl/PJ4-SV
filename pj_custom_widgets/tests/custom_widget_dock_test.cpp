@@ -206,6 +206,144 @@ TEST_F(CustomWidgetDockTest, BindCreatesTheWidgetUnderTheDockAndReadsItsInputs) 
   }));
 }
 
+TEST_F(CustomWidgetDockTest, Pj4BridgeExposesLoadedDatastoreCatalogAndWindow) {
+  auto dock = makeDock();
+  const QJsonObject catalog = dock->pj4DatasetSources();
+  ASSERT_TRUE(catalog.value(QStringLiteral("ok")).toBool())
+      << QJsonDocument(catalog).toJson(QJsonDocument::Compact).constData();
+  EXPECT_EQ(
+      catalog.value(QStringLiteral("backend")).toString(),
+      QStringLiteral("pj4_datastore"));
+  const QJsonArray datasets =
+      catalog.value(QStringLiteral("datasets")).toArray();
+  ASSERT_FALSE(datasets.isEmpty());
+  bool found_dataset = false;
+  bool found_field = false;
+  for (const QJsonValue& dataset_value : datasets) {
+    const QJsonObject dataset = dataset_value.toObject();
+    if (dataset.value(QStringLiteral("dataset_id")).toInteger() !=
+        static_cast<qint64>(dataset_)) {
+      continue;
+    }
+    found_dataset = true;
+    for (const QJsonValue& field_value :
+         dataset.value(QStringLiteral("fields")).toArray()) {
+      const QJsonObject field = field_value.toObject();
+      if (field.value(QStringLiteral("field_key")).toString() == number_) {
+        found_field = true;
+        EXPECT_EQ(
+            field.value(QStringLiteral("source")).toString(),
+            QStringLiteral("pj4_datastore"));
+      }
+    }
+  }
+  EXPECT_TRUE(found_dataset);
+  EXPECT_TRUE(found_field);
+
+  const QJsonObject window =
+      dock->pj4ReadWindowData(dataset_, number_, 0.5, 2.5, 100);
+  ASSERT_TRUE(window.value(QStringLiteral("ok")).toBool())
+      << QJsonDocument(window).toJson(QJsonDocument::Compact).constData();
+  EXPECT_EQ(
+      window.value(QStringLiteral("backend")).toString(),
+      QStringLiteral("pj4_datastore"));
+  EXPECT_GE(
+      window.value(QStringLiteral("raw_sample_count")).toInt(), 2);
+  EXPECT_GE(
+      window.value(QStringLiteral("points")).toArray().size(), 2);
+
+  const QJsonObject unloaded =
+      dock->pj4ReadWindowData(999999, number_, 0.0, 1.0, 100);
+  EXPECT_FALSE(unloaded.value(QStringLiteral("ok")).toBool());
+  EXPECT_EQ(
+      unloaded.value(QStringLiteral("error"))
+          .toObject()
+          .value(QStringLiteral("code"))
+          .toString(),
+      QStringLiteral("dataset_not_loaded"));
+}
+
+TEST_F(CustomWidgetDockTest, Pj4BridgeMapsFileTimeToTheRetainedDatasetAxis) {
+  auto dock = makeDock();
+  const QString metadata = QStringLiteral(
+      R"({"format":"ardupilot_dataflash_bin","time_basis":{)"
+      R"("published_file_first_ns":500000000,)"
+      R"("file_first_timeus_ns":100000000,)"
+      R"("gps_time_offset_ns":100000000000,)"
+      R"("alignment_shift_ns":-99600000000,)"
+      R"("flight_start_ns":99600000000}})");
+  ASSERT_TRUE(app_->sessionManager()
+                  .setDatasetMetadata(
+                      dataset_, metadata,
+                      QStringLiteral("data_load_apbin"))
+                  .has_value());
+
+  const QJsonObject catalog = dock->pj4DatasetSources();
+  const QJsonObject dataset = [&]() {
+    for (const QJsonValue& value :
+         catalog.value(QStringLiteral("datasets")).toArray()) {
+      if (value.toObject().value(QStringLiteral("dataset_id")).toInteger() ==
+          static_cast<qint64>(dataset_)) {
+        return value.toObject();
+      }
+    }
+    return QJsonObject{};
+  }();
+  ASSERT_FALSE(dataset.isEmpty());
+  EXPECT_DOUBLE_EQ(
+      dataset.value(QStringLiteral("time_basis"))
+          .toObject()
+          .value(QStringLiteral("file_to_dataset_offset_s"))
+          .toDouble(),
+      -0.5);
+
+  const QJsonObject window =
+      dock->pj4ReadWindowData(dataset_, number_, 0.5, 2.5, 100);
+  ASSERT_TRUE(window.value(QStringLiteral("ok")).toBool())
+      << QJsonDocument(window).toJson(QJsonDocument::Compact).constData();
+  EXPECT_DOUBLE_EQ(
+      window.value(QStringLiteral("dataset_requested_t0_s")).toDouble(),
+      0.0);
+  const QJsonArray points =
+      window.value(QStringLiteral("points")).toArray();
+  ASSERT_FALSE(points.isEmpty());
+  EXPECT_NEAR(
+      points.first().toArray().first().toDouble(), 0.5, 1e-9);
+}
+
+TEST_F(CustomWidgetDockTest, Pj4BridgeForwardsAnExplicitSourceLoad) {
+  auto dock = makeDock();
+  QString requested_path;
+  qint64 queried_request = 0;
+  dock->setPj4SourceLoadCallbacks(
+      [&](const QString& path) {
+        requested_path = path;
+        return QJsonObject{
+            {"ok", true},
+            {"status", "loading"},
+            {"request_id", 42},
+        };
+      },
+      [&](qint64 request_id) {
+        queried_request = request_id;
+        return QJsonObject{
+            {"ok", true},
+            {"status", "loaded"},
+            {"request_id", request_id},
+            {"dataset_id", 7},
+        };
+      });
+  const QJsonObject started =
+      dock->pj4RequestSourceLoad(QStringLiteral("C:/logs/flight.bin"));
+  EXPECT_TRUE(started.value(QStringLiteral("ok")).toBool());
+  EXPECT_EQ(requested_path, QStringLiteral("C:/logs/flight.bin"));
+  const QJsonObject finished = dock->pj4SourceLoadStatus(42);
+  EXPECT_TRUE(finished.value(QStringLiteral("ok")).toBool());
+  EXPECT_EQ(queried_request, 42);
+  EXPECT_EQ(
+      finished.value(QStringLiteral("dataset_id")).toInteger(), 7);
+}
+
 TEST_F(CustomWidgetDockTest, AFreshPanelReceivesItsFirstUpdateBeforeAnyWire) {
   auto dock = makeBound();
   EXPECT_EQ(g.updates, 1);

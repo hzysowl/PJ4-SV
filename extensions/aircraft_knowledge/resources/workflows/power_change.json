@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "id": "power_change",
+  "version": "1.0.0",
+  "title": "供电变化",
+  "applicability": ["ArduPilot BIN", "存在 BAT 或 POWR 供电消息的飞行阶段"],
+  "prerequisites": ["BAT.Volt@0", "BAT.Curr@0", "POWR.Vcc@-"],
+  "units": {
+    "voltage": "V",
+    "current": "A",
+    "time": "s since first logged TimeUS"
+  },
+  "steps": [
+    {
+      "id": "battery_voltage",
+      "title": "电池电压极值与变化量",
+      "type": "extrema",
+      "signal_id": "BAT.Volt@0"
+    },
+    {
+      "id": "battery_voltage_delta",
+      "title": "窗口内电池电压变化",
+      "type": "delta",
+      "signal_id": "BAT.Volt@0",
+      "angular": false
+    },
+    {
+      "id": "battery_current",
+      "title": "电池电流极值",
+      "type": "extrema",
+      "signal_id": "BAT.Curr@0"
+    },
+    {
+      "id": "battery_gaps",
+      "title": "BAT 消息间隔",
+      "type": "gaps",
+      "signal_id": "BAT.Volt@0"
+    }
+  ],
+  "criteria": [
+    {
+      "id": "manual_review",
+      "description": "未提供机型额定电压、电流和瞬态阈值；不得仅凭变化量判定故障。"
+    }
+  ],
+  "limitations": [
+    "字段存在不代表供电系统全部传感器已映射。",
+    "RCOU 等输出不得解释为实测转速或推力。"
+  ]
+}

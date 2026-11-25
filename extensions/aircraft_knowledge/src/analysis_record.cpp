@@ -27,6 +27,27 @@ QString numberText(const QJsonValue& value, int precision = 3) {
   return QString::number(value.toDouble(), 'f', precision);
 }
 
+QString integerOrUnknown(const QJsonValue& value) {
+  if (value.isDouble()) {
+    return QString::number(value.toInteger());
+  }
+  return QStringLiteral("未知");
+}
+
+QString mappingStatusText(const QJsonObject& item) {
+  const QString status = item.value(QStringLiteral("status")).toString();
+  if (status == QStringLiteral("observed")) {
+    return QStringLiteral("已观测");
+  }
+  if (status == QStringLiteral("absent")) {
+    return QStringLiteral("未观测");
+  }
+  if (status == QStringLiteral("unknown")) {
+    return QStringLiteral("未知/未判定");
+  }
+  return status.isEmpty() ? QStringLiteral("未判定") : status;
+}
+
 QString stringValue(const QJsonObject& object, const QString& key, const QString& fallback = {}) {
   const QString value = object.value(key).toString();
   return value.isEmpty() ? fallback : value;
@@ -62,19 +83,23 @@ QString qualitySection(const QJsonObject& result) {
   markdown += QStringLiteral("- 日志大小：%1 MiB\n\n")
                   .arg(numberText(result.value(QStringLiteral("file_size_mb")), 2));
 
-  markdown += QStringLiteral("## 数据完整性\n\n");
-  markdown += QStringLiteral("| 数据项 | 样本数 | 是否存在 | 必需 |\n");
-  markdown += QStringLiteral("|---|---:|---|---|\n");
+  markdown += QStringLiteral("## 映射数据可用性\n\n");
+  markdown += QStringLiteral("| 数据项 | 实际映射样本数 | 状态 | 必需 | 说明 |\n");
+  markdown += QStringLiteral("|---|---:|---|---|---|\n");
   for (const QJsonValue& value : result.value(QStringLiteral("data_completeness")).toArray()) {
     const QJsonObject item = value.toObject();
-    markdown += QStringLiteral("| %1 | %2 | %3 | %4 |\n")
+    markdown += QStringLiteral("| %1 | %2 | %3 | %4 | %5 |\n")
                     .arg(
                         markdownCell(stringValue(item, QStringLiteral("name"), QStringLiteral("未知"))),
-                        QString::number(item.value(QStringLiteral("samples")).toInteger()),
-                        item.value(QStringLiteral("ok")).toBool() ? QStringLiteral("是")
-                                                                 : QStringLiteral("否"),
+                        integerOrUnknown(item.value(QStringLiteral("samples"))),
+                        mappingStatusText(item),
                         item.value(QStringLiteral("required")).toBool() ? QStringLiteral("是")
-                                                                       : QStringLiteral("否"));
+                                                                       : QStringLiteral("否"),
+                        markdownCell(stringValue(
+                            item, QStringLiteral("note"),
+                            stringValue(
+                                item, QStringLiteral("evidence_state"),
+                                QStringLiteral("未检查/未映射状态未知")))));
   }
   markdown += QStringLiteral("\n");
 
@@ -94,8 +119,10 @@ QString qualitySection(const QJsonObject& result) {
                           numberText(item.value(QStringLiteral("jitter_percent")), 1),
                           numberText(item.value(QStringLiteral("drop_rate_percent")), 1));
     }
-    markdown += QStringLiteral("\n");
   }
+  markdown += QStringLiteral(
+      "\n> RATE/PID 的采样率、抖动和丢帧率只描述已映射 RATE/PID 消息间隔，"
+      "不代表整份日志完整，也不代表事故期间未中断。\n\n");
 
   markdown += QStringLiteral("## 质量警告\n\n");
   QJsonArray warnings = result.value(QStringLiteral("validation_issues")).toArray();
@@ -186,6 +213,8 @@ QString analysisReportMarkdown(const AnalysisOutcome& outcome) {
                       markdownCell(stringValue(engine, QStringLiteral("commit"), QStringLiteral("未知"))));
   markdown += QStringLiteral("| 规则指纹 | `%1` |\n")
                   .arg(markdownCell(stringValue(engine, QStringLiteral("rules_sha256"))));
+  markdown += QStringLiteral("| 分析语义版本 | `%1` |\n")
+                  .arg(response.value(QStringLiteral("analysis_semantics_version")).toInt(0));
   markdown += QStringLiteral("| 分析范围 | 整份日志；%1 s；未应用人工时间区间 |\n\n")
                   .arg(numberText(scope.value(QStringLiteral("duration_s")), 1));
 

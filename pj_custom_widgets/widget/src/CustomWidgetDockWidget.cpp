@@ -4,8 +4,11 @@
 #include "pj_custom_widgets/CustomWidgetDockWidget.h"
 
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QScopedValueRollback>
+#include <QSet>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -21,7 +24,6 @@
 #include "pj_runtime/ExtensionCatalogService.h"
 #include "pj_runtime/PlaybackEngine.h"
 #include "pj_runtime/SessionManager.h"
-#include "pj_runtime/UsageCounters.h"
 #include "pj_runtime/XmlCdata.h"
 #include "pj_widgets/Fnv1a.h"
 #include "pj_widgets/MessageBox.h"
@@ -69,35 +71,226 @@ const WidgetTypeDescriptor* findType(const LoadedWidget& plugin, const QString& 
 /// Stands in for the target of a pending wire, whose NONE value carries no payload.
 const WireTarget kNoTarget{};
 
-/// Content revision of the object topic `target` reads, 0 when the wire is unresolved or not an object.
-std::uint64_t objectContent(const ObjectStore& objects, const std::optional<WireTarget>& target) {
-  if (!target || target->kind != WidgetInputKind::kObject) {
-    return 0;
+QString primitiveTypeName(PrimitiveType type) {
+  switch (type) {
+    case PrimitiveType::kFloat32:
+      return "float32";
+    case PrimitiveType::kFloat64:
+      return "float64";
+    case PrimitiveType::kInt8:
+      return "int8";
+    case PrimitiveType::kInt16:
+      return "int16";
+    case PrimitiveType::kInt32:
+      return "int32";
+    case PrimitiveType::kInt64:
+      return "int64";
+    case PrimitiveType::kUint8:
+      return "uint8";
+    case PrimitiveType::kUint16:
+      return "uint16";
+    case PrimitiveType::kUint32:
+      return "uint32";
+    case PrimitiveType::kUint64:
+      return "uint64";
+    case PrimitiveType::kBool:
+      return "bool";
+    case PrimitiveType::kString:
+      return "string";
+    case PrimitiveType::kUnspecified:
+      return "unknown";
   }
-  return objects.contentIdentity(target->object_topic).content;
+  return "unknown";
+}
+
+QString ardupilotFieldUnit(const QString& field) {
+  static const QRegularExpression explicit_unit(
+      QStringLiteral("\\[([^\\]]+)\\]\\s*$"));
+  const QRegularExpressionMatch explicit_match =
+      explicit_unit.match(field);
+  if (explicit_match.hasMatch()) {
+    return explicit_match.captured(1);
+  }
+  static const QSet<QString> rates{
+      "RDes", "R", "PDes", "P", "YDes", "Y"};
+  static const QSet<QString> gyros{"GyrX", "GyrY", "GyrZ"};
+  static const QSet<QString> accels{"AccX", "AccY", "AccZ"};
+  static const QSet<QString> volts{"Volt", "VoltR", "Vcc", "VServo"};
+  static const QSet<QString> amps{"Curr"};
+  static const QSet<QString> degrees{
+      "Roll", "Pitch", "Yaw", "DesRoll", "DesPitch", "DesYaw"};
+  if (degrees.contains(field)) {
+    return QStringLiteral("deg");
+  }
+  if (rates.contains(field)) {
+    return QStringLiteral("deg/s");
+  }
+  if (gyros.contains(field)) {
+    return QStringLiteral("rad/s");
+  }
+  if (accels.contains(field)) {
+    return QStringLiteral("m/s^2");
+  }
+  if (volts.contains(field)) {
+    return QStringLiteral("V");
+  }
+  if (amps.contains(field)) {
+    return QStringLiteral("A");
+  }
+  return {};
+}
+
+QString fieldInstance(const QString& topic_name) {
+  static const QRegularExpression instance_expression(
+      QStringLiteral("(?:\\[(\\d+)\\]|@(\\d+)|#(\\d+))$"));
+  const QRegularExpressionMatch match =
+      instance_expression.match(topic_name);
+  if (!match.hasMatch()) {
+    return QStringLiteral("-");
+  }
+  for (int index = 1; index <= 3; ++index) {
+    if (!match.captured(index).isEmpty()) {
+      return match.captured(index);
+    }
+  }
+  return QStringLiteral("-");
+}
+
+QJsonObject bridgeError(const QString& code, const QString& message) {
+  return QJsonObject{
+      {"ok", false},
+      {"error",
+       QJsonObject{{"code", code}, {"message", message}}},
+  };
+}
+
+std::vector<int> decimationIndexes(std::size_t count, std::size_t cap) {
+  std::vector<int> indexes;
+  if (count == 0) {
+    return indexes;
+  }
+  if (count <= cap) {
+    indexes.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+      indexes.push_back(static_cast<int>(i));
+    }
+    return indexes;
+  }
+  const std::size_t denominator = std::max<std::size_t>(cap - 1, 1);
+  indexes.reserve(cap);
+  for (std::size_t i = 0; i < cap; ++i) {
+    const std::size_t target =
+        static_cast<std::size_t>(
+            static_cast<unsigned long long>(i) * (count - 1) / denominator);
+    if (indexes.empty() ||
+        indexes.back() != static_cast<int>(target)) {
+      indexes.push_back(static_cast<int>(target));
+    }
+  }
+  return indexes;
+}
+
+std::optional<PJ::Range<Timestamp>> datasetRawTimeRange(
+    const DataReader& reader, DatasetId dataset_id) {
+  std::optional<PJ::Range<Timestamp>> range;
+  for (const TopicId topic_id : reader.listTopics(dataset_id)) {
+    const auto metadata = reader.getMetadata(topic_id);
+    if (!metadata || metadata->time_range_max < metadata->time_range_min) {
+      continue;
+    }
+    if (!range) {
+      range = PJ::Range<Timestamp>{
+          metadata->time_range_min, metadata->time_range_max};
+    } else {
+      range->min = std::min(range->min, metadata->time_range_min);
+      range->max = std::max(range->max, metadata->time_range_max);
+    }
+  }
+  return range;
+}
+
+struct FileTimeMapping {
+  Timestamp file_origin = 0;
+  Timestamp dataset_origin = 0;
+  double offset_s = 0.0;
+  QJsonObject basis;
+};
+
+FileTimeMapping fileTimeMapping(
+    const SessionManager& session, DatasetId dataset_id,
+    Timestamp dataset_origin) {
+  FileTimeMapping mapping;
+  mapping.dataset_origin = dataset_origin;
+  mapping.file_origin = dataset_origin;
+  mapping.basis = QJsonObject{
+      {"name", "seconds_since_dataset_first_retained_sample"},
+      {"dataset_first_retained_ns",
+       static_cast<double>(dataset_origin)},
+      {"file_time_origin_ns", static_cast<double>(dataset_origin)},
+      {"file_to_dataset_offset_s", 0.0},
+      {"alignment_basis", "dataset"},
+  };
+  const DatasetMetadata* metadata = session.datasetMetadata(dataset_id);
+  if (metadata == nullptr) {
+    return mapping;
+  }
+  const QJsonObject document =
+      QJsonDocument::fromJson(metadata->json.toUtf8()).object();
+  const QJsonObject source_basis =
+      document.value(QStringLiteral("time_basis")).toObject();
+  if (source_basis.isEmpty()) {
+    return mapping;
+  }
+  const QJsonValue file_first =
+      source_basis.value(QStringLiteral("file_first_timeus_ns"));
+  const QJsonValue gps_offset =
+      source_basis.value(QStringLiteral("gps_time_offset_ns"));
+  const QJsonValue alignment =
+      source_basis.value(QStringLiteral("alignment_shift_ns"));
+  const QJsonValue published_first =
+      source_basis.value(QStringLiteral("published_file_first_ns"));
+  if (file_first.isDouble() && gps_offset.isDouble() &&
+      alignment.isDouble()) {
+    mapping.file_origin = static_cast<Timestamp>(std::llround(
+        file_first.toDouble() + gps_offset.toDouble() +
+        alignment.toDouble()));
+  } else if (published_first.isDouble()) {
+    mapping.file_origin =
+        static_cast<Timestamp>(published_first.toDouble());
+  } else {
+    return mapping;
+  }
+  mapping.offset_s =
+      static_cast<double>(mapping.file_origin - dataset_origin) / 1.0e9;
+  mapping.basis = source_basis;
+  mapping.basis.insert(
+      QStringLiteral("dataset_first_retained_ns"),
+      static_cast<double>(dataset_origin));
+  mapping.basis.insert(
+      QStringLiteral("file_to_dataset_offset_s"), mapping.offset_s);
+  mapping.basis.insert(
+      QStringLiteral("alignment_basis"),
+      QStringLiteral("file_first_timeus"));
+  return mapping;
+}
+
+double fileRelativeSeconds(Timestamp timestamp, Timestamp file_origin) {
+  return static_cast<double>(timestamp - file_origin) / 1.0e9;
 }
 
 }  // namespace
 
 template <typename Call>
 std::optional<QString> CustomWidgetDockWidget::callPlugin(Call&& call) const {
-  std::optional<QString> error;
-  {
-    const QScopedValueRollback depth(plugin_call_depth_, plugin_call_depth_ + 1);
-    try {
-      std::forward<Call>(call)();
-    } catch (const std::exception& e) {
-      error = QString::fromUtf8(e.what());
-    } catch (...) {
-      error = tr("unknown exception");
-    }
+  const QScopedValueRollback depth(plugin_call_depth_, plugin_call_depth_ + 1);
+  try {
+    std::forward<Call>(call)();
+    return std::nullopt;
+  } catch (const std::exception& e) {
+    return QString::fromUtf8(e.what());
+  } catch (...) {
+    return tr("unknown exception");
   }
-  if (plugin_call_depth_ == 0 && update_wanted_) {
-    // A push asked for while the widget's code ran (it moved the tracker): deliver it now that it returned.
-    // The dock itself is never const; a const call (save_config) only must not change what it reports.
-    const_cast<CustomWidgetDockWidget*>(this)->requestUpdate();
-  }
-  return error;
 }
 
 template <typename Call>
@@ -109,18 +302,6 @@ bool CustomWidgetDockWidget::callOrDisable(Call&& call) {
   return true;
 }
 
-template <typename Task>
-void CustomWidgetDockWidget::deferOnce(bool& scheduled, Task&& task) {
-  if (scheduled) {
-    return;
-  }
-  scheduled = true;
-  QTimer::singleShot(0, this, [&scheduled, task = std::forward<Task>(task)]() mutable {
-    scheduled = false;
-    task();
-  });
-}
-
 CustomWidgetDockWidget::CustomWidgetDockWidget(
     SessionManager* session, CatalogModel* catalog, ExtensionCatalogService* extensions, PlaybackEngine* playback,
     QWidget* parent)
@@ -130,21 +311,14 @@ CustomWidgetDockWidget::CustomWidgetDockWidget(
       extensions_(extensions),
       playback_(playback),
       bindings_(session, catalog),
-      object_encoder_(canonicalObjectEncoder(*session)),
-      reader_(session->createReader()),
-      entries_landed_(static_cast<int>(kEntriesLandedInterval.count()), [this]() {
-        if (wiredObjectContent() != object_content_) {
-          requestUpdate();
-        }
-      }) {
+      reader_(session->createReader()) {
   layout_ = new QVBoxLayout(this);
   layout_->setContentsMargins(0, 0, 0, 0);
   layout_->setSpacing(0);
 
-  // Wires saved against a dataset that had not loaded yet bind the moment its items appear.
-  const auto retry_pending = [this]() { afterCatalogChange(bindings_.retryPending()); };
   if (catalog_ != nullptr) {
-    connect(catalog_, &CatalogModel::itemsAdded, this, retry_pending);
+    // Wires saved against a dataset that had not loaded yet bind the moment its items appear.
+    connect(catalog_, &CatalogModel::itemsAdded, this, [this]() { afterCatalogChange(bindings_.retryPending()); });
     // A pending wire's series may also surface through a CHANGE (a field reclassified on its first
     // data adds no key), so retry there too, as the state-transitions strip does.
     connect(catalog_, &CatalogModel::itemsChanged, this, [this]() { afterCatalogChange(bindings_.refresh()); });
@@ -154,21 +328,6 @@ CustomWidgetDockWidget::CustomWidgetDockWidget(
   const auto on_offset_changed = [this]() { pushValues(currentPushTime(), /*force=*/false); };
   connect(session_, qOverload<>(&SessionManager::displayOffsetChanged), this, on_offset_changed);
   connect(session_, qOverload<DatasetId>(&SessionManager::displayOffsetChanged), this, on_offset_changed);
-  // A widget that shows more than the sample at the tracker (a whole log) learns of what the
-  // unchanged-sample rule hides: the transport starting or stopping, and entries arriving on a wired
-  // object topic (after the tracker, or at a time it already passed).
-  if (playback_ != nullptr) {
-    connect(playback_, &PlaybackEngine::playingChanged, this, [this]() { requestUpdate(); });
-  }
-  // dataPublished covers every ingest publication, object-only ones included (samplesIngested names scalar
-  // topics only); a load's last entries land with its end, and derived objects announce themselves.
-  const auto on_entries_landed = [this]() { entries_landed_.request(); };
-  connect(session_, &SessionManager::dataPublished, this, on_entries_landed);
-  connect(session_, &SessionManager::ingestEnded, this, on_entries_landed);
-  connect(session_, &SessionManager::derivedEntriesPublished, this, on_entries_landed);
-  // An object wire names its dataset by source path, which an asynchronous file load registers only at
-  // commit and which no catalog change reports.
-  connect(session_, &SessionManager::datasetSourcePathChanged, this, retry_pending);
 }
 
 CustomWidgetDockWidget::~CustomWidgetDockWidget() {
@@ -183,10 +342,358 @@ void CustomWidgetDockWidget::setActiveWidgetsMarker(std::shared_ptr<ActiveWidget
   marker_ = std::move(marker);
 }
 
-void CustomWidgetDockWidget::setPlaybackTimeMappers(
-    PlaybackControlHost::TimeMapper mapper, PlaybackControlHost::SourceTimeMapper source_mapper) {
-  time_mapper_ = std::move(mapper);
-  source_time_mapper_ = std::move(source_mapper);
+void CustomWidgetDockWidget::setPj4SourceLoadCallbacks(
+    SourceLoadStarter starter, SourceLoadStatusProvider status) {
+  pj4_source_load_starter_ = std::move(starter);
+  pj4_source_load_status_ = std::move(status);
+}
+
+QJsonObject CustomWidgetDockWidget::pj4RequestSourceLoad(
+    const QString& source_path) {
+  if (!pj4_source_load_starter_) {
+    return bridgeError(
+        QStringLiteral("pj4_load_unavailable"),
+        QStringLiteral("PJ4 host did not install a source-load callback"));
+  }
+  return pj4_source_load_starter_(source_path);
+}
+
+QJsonObject CustomWidgetDockWidget::pj4SourceLoadStatus(
+    qint64 request_id) const {
+  if (!pj4_source_load_status_) {
+    return bridgeError(
+        QStringLiteral("pj4_load_unavailable"),
+        QStringLiteral("PJ4 host did not install a source-load status callback"));
+  }
+  return pj4_source_load_status_(request_id);
+}
+
+QJsonObject CustomWidgetDockWidget::pj4DatasetSources() const {
+  if (session_ == nullptr || catalog_ == nullptr) {
+    return bridgeError(
+        QStringLiteral("pj4_host_unavailable"),
+        QStringLiteral("PJ4 SessionManager/CatalogModel 不可用"));
+  }
+  QJsonArray datasets;
+  for (const auto& [dataset_id, display_name] : catalog_->datasets()) {
+    const auto raw_range = datasetRawTimeRange(reader_, dataset_id);
+    const FileTimeMapping time_mapping =
+        raw_range
+            ? fileTimeMapping(*session_, dataset_id, raw_range->min)
+            : FileTimeMapping{};
+    QJsonArray fields;
+    for (const CatalogItem& item : catalog_->items()) {
+      if (item.dataset_id != dataset_id) {
+        continue;
+      }
+      const ScalarFieldPayload* scalar = asScalarField(item);
+      if (scalar == nullptr) {
+        continue;
+      }
+      const bool derived =
+          session_->derivedScalarTopics(false).contains(scalar->topic_id);
+      const QString unit = ardupilotFieldUnit(scalar->field_name);
+      fields.append(
+          QJsonObject{
+              {"field_key", item.key},
+              {"field_path", scalar->field_path},
+              {"field_name", scalar->field_name},
+              {"topic", item.topic_name},
+              {"topic_id", static_cast<qint64>(scalar->topic_id)},
+              {"column_index",
+               static_cast<qint64>(scalar->column_index)},
+              {"logical_type",
+               primitiveTypeName(scalar->logical_type)},
+              {"unit", unit},
+              {"unit_known", !unit.isEmpty()},
+              {"instance", fieldInstance(item.topic_name)},
+              {"derived", derived},
+              {"source", derived ? QStringLiteral("pj4_derived")
+                                 : QStringLiteral("pj4_datastore")},
+          });
+    }
+    const QString source_path =
+        session_->datasetSourcePath(dataset_id);
+    const QString source_name =
+        catalog_->datasetSourceName(dataset_id).value_or(display_name);
+    datasets.append(
+        QJsonObject{
+            {"dataset_id", static_cast<qint64>(dataset_id)},
+            {"display_name", display_name},
+            {"source_name", source_name},
+            {"source_path", source_path},
+            {"loaded", true},
+            {"raw_start_ns",
+             raw_range ? QJsonValue(static_cast<double>(raw_range->min))
+                       : QJsonValue(QJsonValue::Null)},
+            {"raw_end_ns",
+             raw_range ? QJsonValue(static_cast<double>(raw_range->max))
+                       : QJsonValue(QJsonValue::Null)},
+            {"duration_s",
+             raw_range
+                 ? static_cast<double>(raw_range->max - raw_range->min) /
+                       1.0e9
+                 : 0.0},
+            {"time_basis", time_mapping.basis},
+            {"file_relative_start_s",
+             raw_range
+                 ? QJsonValue(fileRelativeSeconds(
+                       raw_range->min, time_mapping.file_origin))
+                 : QJsonValue(QJsonValue::Null)},
+            {"file_relative_end_s",
+             raw_range
+                 ? QJsonValue(fileRelativeSeconds(
+                       raw_range->max, time_mapping.file_origin))
+                 : QJsonValue(QJsonValue::Null)},
+            {"fields", fields},
+        });
+  }
+  return QJsonObject{
+      {"ok", true},
+      {"backend", "pj4_datastore"},
+      {"host_entry", "CustomWidgetDockWidget::pj4DatasetSources"},
+      {"auto_load", false},
+      {"datasets", datasets},
+  };
+}
+
+QJsonObject CustomWidgetDockWidget::pj4ReadWindowData(
+    qint64 dataset_id, const QString& field_key, double t0_s, double t1_s,
+    int max_points) const {
+  if (session_ == nullptr || catalog_ == nullptr) {
+    return bridgeError(
+        QStringLiteral("pj4_host_unavailable"),
+        QStringLiteral("PJ4 SessionManager/CatalogModel 不可用"));
+  }
+  if (!std::isfinite(t0_s) || !std::isfinite(t1_s) || t0_s < 0.0 ||
+      t1_s <= t0_s || t1_s - t0_s > 86400.0) {
+    return bridgeError(
+        QStringLiteral("invalid_window"),
+        QStringLiteral("t0/t1 必须为 dataset 相对秒，且 0 <= t0 < t1"));
+  }
+  const auto source_range =
+      datasetRawTimeRange(reader_, static_cast<DatasetId>(dataset_id));
+  if (!source_range) {
+    return bridgeError(
+        QStringLiteral("dataset_not_loaded"),
+        QStringLiteral("目标 PJ4 dataset 未加载或没有时间数据"));
+  }
+  const auto descriptor = catalog_->itemDescriptor(field_key);
+  if (!descriptor || descriptor->dataset_id != dataset_id) {
+    return bridgeError(
+        QStringLiteral("field_not_loaded"),
+        QStringLiteral("字段不在目标 PJ4 dataset 的当前目录中"));
+  }
+  const ScalarFieldPayload* scalar = asScalarField(*descriptor);
+  if (scalar == nullptr) {
+    return bridgeError(
+        QStringLiteral("unsupported_field"),
+        QStringLiteral("该目录项不是标量字段"));
+  }
+  const FileTimeMapping time_mapping =
+      fileTimeMapping(*session_, static_cast<DatasetId>(dataset_id),
+                      source_range->min);
+  const double dataset_t0_s = time_mapping.offset_s + t0_s;
+  const double dataset_t1_s = time_mapping.offset_s + t1_s;
+  const Timestamp start =
+      source_range->min +
+      static_cast<Timestamp>(dataset_t0_s * 1.0e9);
+  const Timestamp end =
+      source_range->min +
+      static_cast<Timestamp>(dataset_t1_s * 1.0e9);
+  const int effective_max = std::clamp(max_points, 16, 2000);
+  QJsonObject result{
+      {"ok", true},
+      {"backend", "pj4_datastore"},
+      {"source", "pj4_datastore"},
+      {"host_entry", "CustomWidgetDockWidget::pj4ReadWindowData"},
+      {"dataset_id", dataset_id},
+      {"field_key", field_key},
+      {"field_path", scalar->field_path},
+      {"topic", descriptor->topic_name},
+      {"unit", ardupilotFieldUnit(scalar->field_name)},
+      {"instance", fieldInstance(descriptor->topic_name)},
+      {"time_basis", "seconds since the first logged TimeUS"},
+      {"file_time_mapping", time_mapping.basis},
+      {"requested_t0_s", t0_s},
+      {"requested_t1_s", t1_s},
+      {"dataset_requested_t0_s", dataset_t0_s},
+      {"dataset_requested_t1_s", dataset_t1_s},
+      {"actual_first_s", QJsonValue::Null},
+      {"actual_last_s", QJsonValue::Null},
+      {"dataset_actual_first_s", QJsonValue::Null},
+      {"dataset_actual_last_s", QJsonValue::Null},
+      {"raw_sample_count", 0},
+      {"truncated", false},
+      {"downsample_method", "uniform endpoint-preserving"},
+  };
+  if (scalar->logical_type == PrimitiveType::kString) {
+    auto cursor =
+        reader_.rangeQuery(QueryRange{scalar->topic_id, start, end});
+    if (!cursor) {
+      return bridgeError(
+          QStringLiteral("pj4_read_failed"),
+          QString::fromStdString(cursor.error()));
+    }
+    struct StringPoint {
+      Timestamp timestamp = 0;
+      QString value;
+    };
+    std::vector<StringPoint> values;
+    cursor->forEach([&](const SampleRow& row) {
+      if (row.chunk == nullptr ||
+          scalar->column_index >= row.chunk->columns.size() ||
+          row.chunk->isNull(scalar->column_index, row.row_index)) {
+        return;
+      }
+      const std::string_view text =
+          row.chunk->readString(scalar->column_index, row.row_index);
+      values.push_back(
+          {row.timestamp,
+           QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()))});
+    });
+    const std::vector<int> indexes =
+        decimationIndexes(values.size(), effective_max);
+    QJsonArray points;
+    for (int index : indexes) {
+      const StringPoint& point = values[static_cast<std::size_t>(index)];
+      points.append(
+          QJsonObject{
+              {"t_s", fileRelativeSeconds(point.timestamp,
+                                           time_mapping.file_origin)},
+              {"dataset_t_s",
+               static_cast<double>(point.timestamp - source_range->min) /
+                   1.0e9},
+              {"value", point.value},
+          });
+    }
+    if (!values.empty()) {
+      result["actual_first_s"] =
+          fileRelativeSeconds(values.front().timestamp,
+                              time_mapping.file_origin);
+      result["actual_last_s"] =
+          fileRelativeSeconds(values.back().timestamp,
+                              time_mapping.file_origin);
+      result["dataset_actual_first_s"] =
+          static_cast<double>(values.front().timestamp - source_range->min) /
+          1.0e9;
+      result["dataset_actual_last_s"] =
+          static_cast<double>(values.back().timestamp - source_range->min) /
+          1.0e9;
+    }
+    result["raw_sample_count"] = static_cast<qint64>(values.size());
+    result["returned_count"] = points.size();
+    result["truncated"] =
+        points.size() < static_cast<qsizetype>(values.size());
+    result["points"] = points;
+    return result;
+  }
+
+  const auto series = reader_.series(scalar->topic_id, scalar->column_index);
+  if (!series) {
+    return bridgeError(
+        QStringLiteral("pj4_read_failed"),
+        QString::fromStdString(series.error()));
+  }
+  struct NumericPoint {
+    Timestamp timestamp = 0;
+    double value = 0.0;
+  };
+  std::vector<NumericPoint> values;
+  const auto bounds = series->bounds(PJ::Range<Timestamp>{start, end});
+  if (bounds) {
+    values.reserve(
+        std::min<std::size_t>(bounds->sample_count, 2'000'000));
+  }
+  for (auto cursor = series->samples(PJ::Range<Timestamp>{start, end});
+       cursor.valid(); cursor.advance()) {
+    const SeriesSample sample = cursor.current();
+    values.push_back({sample.timestamp, sample.value});
+  }
+  const std::vector<int> indexes =
+      decimationIndexes(values.size(), effective_max);
+  QJsonArray points;
+  for (int index : indexes) {
+    const NumericPoint& point = values[static_cast<std::size_t>(index)];
+    points.append(
+        QJsonArray{
+            fileRelativeSeconds(point.timestamp, time_mapping.file_origin),
+            point.value,
+        });
+  }
+  if (!values.empty()) {
+    result["actual_first_s"] =
+        fileRelativeSeconds(values.front().timestamp,
+                            time_mapping.file_origin);
+    result["actual_last_s"] =
+        fileRelativeSeconds(values.back().timestamp,
+                            time_mapping.file_origin);
+    result["dataset_actual_first_s"] =
+        static_cast<double>(values.front().timestamp - source_range->min) /
+        1.0e9;
+    result["dataset_actual_last_s"] =
+        static_cast<double>(values.back().timestamp - source_range->min) /
+        1.0e9;
+    const auto min_value = std::min_element(
+        values.begin(), values.end(),
+        [](const NumericPoint& lhs, const NumericPoint& rhs) {
+          return lhs.value < rhs.value;
+        });
+    const auto max_value = std::max_element(
+        values.begin(), values.end(),
+        [](const NumericPoint& lhs, const NumericPoint& rhs) {
+          return lhs.value < rhs.value;
+        });
+    result["raw_first_value"] = values.front().value;
+    result["raw_last_value"] = values.back().value;
+    result["raw_min_value"] = min_value->value;
+    result["raw_min_time_s"] =
+        fileRelativeSeconds(min_value->timestamp,
+                            time_mapping.file_origin);
+    result["raw_min_dataset_time_s"] =
+        static_cast<double>(min_value->timestamp - source_range->min) / 1.0e9;
+    result["raw_max_value"] = max_value->value;
+    result["raw_max_time_s"] =
+        fileRelativeSeconds(max_value->timestamp,
+                            time_mapping.file_origin);
+    result["raw_max_dataset_time_s"] =
+        static_cast<double>(max_value->timestamp - source_range->min) / 1.0e9;
+    std::vector<double> intervals;
+    intervals.reserve(values.size());
+    for (std::size_t i = 1; i < values.size(); ++i) {
+      const double interval =
+          static_cast<double>(
+              values[i].timestamp - values[i - 1].timestamp) /
+          1.0e9;
+      if (interval > 0.0) {
+        intervals.push_back(interval);
+      }
+    }
+    if (!intervals.empty()) {
+      std::sort(intervals.begin(), intervals.end());
+      const double median =
+          intervals[intervals.size() / 2];
+      const double threshold = std::max(0.25, median * 5.0);
+      int gap_count = 0;
+      double max_gap = 0.0;
+      for (const double interval : intervals) {
+        if (interval > threshold) {
+          ++gap_count;
+          max_gap = std::max(max_gap, interval);
+        }
+      }
+      result["raw_median_interval_s"] = median;
+      result["raw_gap_threshold_s"] = threshold;
+      result["raw_gap_count"] = gap_count;
+      result["raw_max_gap_s"] = max_gap;
+    }
+  }
+  result["raw_sample_count"] = static_cast<qint64>(values.size());
+  result["returned_count"] = points.size();
+  result["truncated"] =
+      points.size() < static_cast<qsizetype>(values.size());
+  result["points"] = points;
+  return result;
 }
 
 QString CustomWidgetDockWidget::widgetName() const {
@@ -235,7 +742,6 @@ void CustomWidgetDockWidget::releasePlugin() {
     marker_->remove(this);
   }
   registry_.reset();
-  playback_host_.reset();
   host_.reset();
   delete placeholder_.data();
   placeholder_.clear();
@@ -349,24 +855,16 @@ bool CustomWidgetDockWidget::bindWidget(const QString& plugin_id, const QString&
       },
       WidgetRuntimeHost::Callbacks{
           .inputs_changed = [this]() { onInputsChangedFromPlugin(); },
-          .config_changed = [this]() { onConfigChangedFromPlugin(); },
           .report_message =
               [this](WidgetMessageLevel level, std::string_view message) {
                 reportMessage(
                     toDiagnosticLevel(level),
                     QString::fromUtf8(message.data(), static_cast<qsizetype>(message.size())));
               },
-      },
-      object_encoder_);
+      });
   registry_ = std::make_unique<ServiceRegistryBuilder>();
   if (const Status status = host_->registerServices(*registry_); !status) {
     return fail(QString::fromStdString(status.error()));
-  }
-  if (playback_ != nullptr) {
-    playback_host_ = std::make_unique<PlaybackControlHost>(*playback_, time_mapper_, source_time_mapper_);
-    if (const Status status = playback_host_->registerServices(*registry_); !status) {
-      return fail(QString::fromStdString(status.error()));
-    }
   }
   Status bound = okStatus();
   if (!callOrDisable([&]() { bound = handle_->bind(registry_->view()); })) {
@@ -400,7 +898,6 @@ bool CustomWidgetDockWidget::bindWidget(const QString& plugin_id, const QString&
   }
   plugin_widget_ = static_cast<QWidget*>(**raw);
   layout_->addWidget(plugin_widget_);
-  usageCounters().countPlugin(PluginUse::kWidgetCreate, plugin->id);
   return true;
 }
 
@@ -531,41 +1028,14 @@ void CustomWidgetDockWidget::onInputsChangedFromPlugin() {
   }
   // The widget announced it from inside one of its own calls (on_update, load_config, ...): the
   // list must not change under that call, so reconcile once it returned.
-  deferOnce(reconcile_scheduled_, [this]() { reconcileInputs(); });
-}
-
-void CustomWidgetDockWidget::onConfigChangedFromPlugin() {
-  if (plugin_call_depth_ > 0) {
+  if (reconcile_scheduled_) {
     return;
   }
-  // The shell debounces workspaceChanged, so save_config runs from the event loop, never inside this
-  // callback.
-  emit workspaceChanged();
-}
-
-void CustomWidgetDockWidget::requestUpdate() {
-  if (!handle_) {
-    return;
-  }
-  update_wanted_ = true;
-  // Deferred: playingChanged may come from the widget's own play() or pause(), with its code on the stack.
-  deferOnce(update_scheduled_, [this]() {
-    if (update_wanted_) {
-      refresh();
-    }
+  reconcile_scheduled_ = true;
+  QTimer::singleShot(0, this, [this]() {
+    reconcile_scheduled_ = false;
+    reconcileInputs();
   });
-}
-
-std::uint64_t CustomWidgetDockWidget::wiredObjectContent() const {
-  const std::vector<WidgetWire>& wires = bindings_.wires();
-  const ObjectStore& objects = session_->objectStore();
-  std::uint64_t hash = 0;  // stays 0 without an object wire, like object_content_ before the first push
-  for (std::size_t i = 0; i < wires.size(); ++i) {
-    if (const std::uint64_t content = objectContent(objects, bindings_.currentTarget(wires[i])); content != 0) {
-      hash = fnv1aMix(fnv1aMix(hash, i), content);
-    }
-  }
-  return hash;
 }
 
 void CustomWidgetDockWidget::afterBindingsEdited() {
@@ -690,13 +1160,6 @@ void CustomWidgetDockWidget::showDropRejected(const std::vector<WidgetInputKind>
 
 void CustomWidgetDockWidget::onTrackerTime(double time) {
   last_time_ = time;
-  if (PlaybackControlHost::callInProgress()) {
-    // A widget (this one or another) moved the tracker from its own code, and the engine reports it
-    // synchronously: no widget's on_update runs nested in that code. The push waits for the event loop and
-    // keeps the unchanged-sample rule; one that meets this widget's own call is held by pushValues.
-    deferOnce(tracker_push_scheduled_, [this]() { pushValues(currentPushTime(), /*force=*/false); });
-    return;
-  }
   pushValues(time, /*force=*/false);
 }
 
@@ -715,13 +1178,6 @@ void CustomWidgetDockWidget::pushValues(double time, bool force) {
   if (!handle_ || !std::isfinite(time)) {
     return;
   }
-  if (plugin_call_depth_ > 0) {
-    // The widget moved the tracker from inside one of its own calls (a seek in on_update): the values it is
-    // reading must not change under it. callOrDisable pushes once that call returned; nothing is scheduled
-    // meanwhile, so a nested event loop (a modal dialog) does not spin on it.
-    update_wanted_ = true;
-    return;
-  }
   const std::vector<WidgetWire>& wires = bindings_.wires();
   const ObjectStore& objects = session_->objectStore();
 
@@ -729,10 +1185,6 @@ void CustomWidgetDockWidget::pushValues(double time, bool force) {
   // when its row moved); an object only resolves its entry id, so a tick that changed nothing never
   // touches a lazy payload.
   targets_.clear();
-  if (samples_stale_) {
-    samples_.clear();
-    samples_stale_ = false;
-  }
   samples_.resize(wires.size());
   std::uint64_t key = fnv1aMix(kFnv1aOffsetBasis, wires.size());
   for (std::size_t i = 0; i < wires.size(); ++i) {
@@ -751,18 +1203,14 @@ void CustomWidgetDockWidget::pushValues(double time, bool force) {
   last_render_key_ = key;
 
   values_.clear();
-  labels_.resize(wires.size());
-  object_content_ = wiredObjectContent();
   for (std::size_t i = 0; i < wires.size(); ++i) {
     if (targets_[i]) {
-      fetchObjectPayload(objects, *targets_[i], object_encoder_, samples_[i]);
+      fetchObjectPayload(objects, *targets_[i], samples_[i]);
     }
-    labels_[i] = wires[i].label;
     values_.push_back(makeWidgetValue(
         static_cast<std::uint32_t>(wires[i].input_index), wires[i].slot, targets_[i] ? *targets_[i] : kNoTarget,
-        samples_[i], labels_[i]));
+        samples_[i], wires[i].label));
   }
-  update_wanted_ = false;
   callOrDisable([&]() { handle_->onUpdate(Span<const PJ_widget_value_t>(values_.data(), values_.size()), time); });
 }
 

@@ -8,6 +8,13 @@ Local downstream patch:
 - Accept the analyzer's current "peak_frequencies" key and "magnitude_db"
   field when serializing analyze_fft() results. Also preserve vibration value,
   warnings and mechanical-check notes in the JSON response.
+- smarttune/services/analysis.py
+- Report actual mapped magnetometer sample counts instead of the upstream
+  boolean placeholder. Mark unavailable Motor/Mag evidence as unknown rather
+  than claiming zero real samples, and label RATE/PID interval statistics as
+  scoped to that message stream rather than whole-log or accident-window
+  completeness.
 
-This is a serialization compatibility fix only. No FFT or tuning algorithm was
-modified. The worker entry point calls smarttune.services.analysis directly.
+These are serialization and evidence-labeling fixes only. No FFT, PID or tuning
+algorithm was modified. The worker entry point calls
+smarttune.services.analysis directly.

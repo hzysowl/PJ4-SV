@@ -40,7 +40,7 @@
         </font>
        </property>
        <property name="text">
-        <string>飞机产品知识库 v0.2</string>
+        <string>飞机产品知识库 v0.6</string>
        </property>
       </widget>
      </item>
@@ -265,6 +265,16 @@
             </widget>
            </item>
            <item>
+            <widget class="QLabel" name="logStatusLabel">
+             <property name="text">
+              <string>Associated log status</string>
+             </property>
+             <property name="wordWrap">
+              <bool>true</bool>
+             </property>
+            </widget>
+           </item>
+           <item>
             <layout class="QHBoxLayout" name="logButtonsLayout">
              <item>
               <widget class="QPushButton" name="addLogButton">
@@ -284,6 +294,13 @@
               <widget class="QPushButton" name="removeLogButton">
                <property name="text">
                 <string>移除引用</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="loadPj4Button">
+               <property name="text">
+                <string>Load in PJ4...</string>
                </property>
               </widget>
              </item>
@@ -414,6 +431,11 @@
            </item>
           </layout>
          </widget>
+         <widget class="aircraft_knowledge::ai::AssistantPanel" name="assistantPanel">
+          <attribute name="title">
+           <string>AI 助手</string>
+          </attribute>
+         </widget>
         </widget>
        </item>
        <item>
@@ -463,6 +485,14 @@
    </item>
   </layout>
  </widget>
+ <customwidgets>
+  <customwidget>
+   <class>aircraft_knowledge::ai::AssistantPanel</class>
+   <extends>QWidget</extends>
+   <header>assistant_panel.h</header>
+   <container>false</container>
+  </customwidget>
+ </customwidgets>
  <resources/>
  <connections/>
 </ui>

@@ -100,20 +100,71 @@ def get_log_quality(
     if has_pid:
         for sig in fd.pid.values():
             n_pid = max(n_pid, sig.sample_count)
-    completeness.append({"name": "PID/RATE", "samples": n_pid, "ok": n_pid > 0, "required": True})
+    completeness.append(
+        {
+            "name": "PID/RATE",
+            "samples": n_pid if has_pid else None,
+            "ok": n_pid > 0 if has_pid else None,
+            "required": True,
+            "status": "observed" if has_pid else "unknown",
+            "checked": has_pid,
+            "evidence_state": "observed" if has_pid else "not_observed_or_unmapped",
+            "metric_scope": "maximum samples among available PID/RATE axes, not whole-log completeness",
+        }
+    )
 
     n_gyro = len(fd.gyro) if has_gyro else 0
-    completeness.append({"name": "IMU/Gyro", "samples": n_gyro, "ok": n_gyro > 0, "required": True})
-
     completeness.append(
-        {"name": "Magnetometer", "samples": 1 if has_mag else 0, "ok": has_mag, "required": False}
+        {
+            "name": "IMU/Gyro",
+            "samples": n_gyro if has_gyro else None,
+            "ok": n_gyro > 0 if has_gyro else None,
+            "required": True,
+            "status": "observed" if has_gyro else "unknown",
+            "checked": has_gyro,
+            "evidence_state": "observed" if has_gyro else "not_observed_or_unmapped",
+            "metric_scope": "mapped gyro samples in the parsed full log",
+        }
     )
+
+    n_mag = len(fd.mag) if fd.mag is not None else 0
+    completeness.append(
+        {
+            "name": "Magnetometer",
+            "samples": n_mag if has_mag else None,
+            "ok": True if has_mag else None,
+            "required": False,
+            "status": "observed" if has_mag else "unknown",
+            "checked": has_mag,
+            "evidence_state": "observed" if has_mag else "not_observed_or_unmapped",
+            "mapping_state": "observed" if has_mag else "unknown",
+            "absence_proven": False,
+            "check_performed": has_mag,
+            "note": (
+                "actual mapped magnetometer samples"
+                if has_mag
+                else "no mapped samples; the source may be absent, unmapped, or unsupported"
+            ),
+        }
+    )
+    n_motor = len(fd.motor_output) if has_motor else 0
     completeness.append(
         {
             "name": "Motor",
-            "samples": len(fd.motor_output) if has_motor else 0,
-            "ok": has_motor,
+            "samples": n_motor if has_motor else None,
+            "ok": True if has_motor else None,
             "required": False,
+            "status": "observed" if has_motor else "unknown",
+            "checked": has_motor,
+            "evidence_state": "observed" if has_motor else "not_observed_or_unmapped",
+            "mapping_state": "observed" if has_motor else "unknown",
+            "absence_proven": False,
+            "check_performed": has_motor,
+            "note": (
+                "actual mapped motor-output samples"
+                if has_motor
+                else "raw motor fields may be absent, unmapped, or not checked; absence is not proven"
+            ),
         }
     )
     completeness.append(
@@ -122,10 +173,19 @@ def get_log_quality(
             "samples": len(fd.battery_voltage) if has_battery else 0,
             "ok": has_battery,
             "required": False,
+            "status": "observed" if has_battery else "absent",
+            "checked": True,
+            "evidence_state": "observed" if has_battery else "not_observed",
         }
     )
 
     for item in completeness:
+        if item.get("checked") is False or item.get("ok") is None:
+            issues.append(
+                f"Data availability unknown: {item['name']} "
+                "(raw source may be absent, unmapped, or unsupported)"
+            )
+            continue
         if not item["ok"] and item["required"]:
             issues.append(f"Missing required data: {item['name']}")
             score -= 20
@@ -213,6 +273,9 @@ def get_log_quality(
                             "sample_rate_hz": round(sr, 1),
                             "jitter_percent": round(jitter_pct, 1),
                             "drop_rate_percent": round(drop_rate, 1),
+                            "metric_scope": "RATE/PID message intervals only",
+                            "whole_log_completeness": "not_assessed",
+                            "accident_period_coverage": "not_assessed",
                         }
                     )
                     if drop_rate > 5:
@@ -274,6 +337,7 @@ def get_log_quality(
         "has_mag": has_mag,
         "has_motor": has_motor,
         "has_battery": has_battery,
+        "statistics_semantics_version": 2,
         "data_completeness": completeness,
         "step_counts": step_counts if step_counts else None,
         "rate_consistency": rate_consistency if rate_consistency else None,

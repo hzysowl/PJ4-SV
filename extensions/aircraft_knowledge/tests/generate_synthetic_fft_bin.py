@@ -14,6 +14,11 @@ from pathlib import Path
 HEAD = b"\xa3\x95"
 FMT_ID = 128
 IMU_ID = 1
+RATE_ID = 2
+BAT_ID = 3
+MODE_ID = 4
+EV_ID = 5
+ATT_ID = 6
 
 
 def fmt_record(name: str, format_text: str, labels: str, message_id: int, length: int) -> bytes:
@@ -42,6 +47,11 @@ def main() -> int:
         "--waveform", choices=("sine", "square", "impulse", "burst", "single_burst"), default="sine"
     )
     parser.add_argument("--drop-imu", action="store_true")
+    parser.add_argument(
+        "--evidence-fixtures",
+        action="store_true",
+        help="Add RATE/BAT/MODE/EV/ATT records for v0.6 evidence tests.",
+    )
     args = parser.parse_args()
 
     labels = "TimeUS,GyrX,GyrY,GyrZ,AccX,AccY,AccZ"
@@ -50,6 +60,23 @@ def main() -> int:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("wb") as stream:
         stream.write(fmt_record("IMU", "Qffffff", labels, IMU_ID, record_length))
+        if args.evidence_fixtures:
+            rate_labels = "TimeUS,RDes,R,PDes,P,YDes,Y"
+            rate_length = 3 + struct.calcsize("<Qffffff")
+            bat_labels = "TimeUS,I,Volt,Curr,RemPct"
+            bat_length = 3 + struct.calcsize("<Qffff")
+            mode_labels = "TimeUS,ModeNum"
+            mode_length = 3 + struct.calcsize("<QH")
+            ev_labels = "TimeUS,Id"
+            ev_length = 3 + struct.calcsize("<QH")
+            att_labels = "TimeUS,Roll"
+            att_length = 3 + struct.calcsize("<Qf")
+            stream.write(fmt_record("RATE", "Qffffff", rate_labels, RATE_ID, rate_length))
+            stream.write(fmt_record("BAT", "Qffff", bat_labels, BAT_ID, bat_length))
+            stream.write(fmt_record("MODE", "QH", mode_labels, MODE_ID, mode_length))
+            stream.write(fmt_record("EV", "QH", ev_labels, EV_ID, ev_length))
+            stream.write(fmt_record("ATT", "Qf", att_labels, ATT_ID, att_length))
+            stream.write(HEAD + bytes([MODE_ID]) + struct.pack("<QH", 0, 2))
         if args.drop_imu:
             return 0
         samples = int(round(args.sample_rate_hz * args.duration_s)) + 1
@@ -82,6 +109,62 @@ def main() -> int:
                     9.81 + rng.uniform(-args.noise_amplitude, args.noise_amplitude),
                 )
             )
+            if args.evidence_fixtures:
+                evidence_decimation = max(1, int(round(args.sample_rate_hz / 10.0)))
+                if index % evidence_decimation == 0:
+                    if not 2.0 <= time_s < 5.0:
+                        stream.write(
+                            HEAD
+                            + bytes([BAT_ID])
+                            + struct.pack(
+                                "<Qffff",
+                                int(round(time_s * 1_000_000.0)),
+                                0.0,
+                                12.6 - time_s * 0.01,
+                                10.0,
+                                95.0,
+                            )
+                        )
+                    desired = 0.0
+                    actual = 0.0
+                    if abs(time_s - 5.0) <= 0.051:
+                        desired = 80.0
+                        actual = 2.0
+                    stream.write(
+                        HEAD
+                        + bytes([RATE_ID])
+                        + struct.pack(
+                            "<Qffffff",
+                            int(round(time_s * 1_000_000.0)),
+                            desired,
+                            actual,
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.0,
+                        )
+                    )
+                if index % int(round(args.sample_rate_hz)) == 0:
+                    roll = 179.0 if time_s < 5.0 else -179.0
+                    stream.write(
+                        HEAD
+                        + bytes([ATT_ID])
+                        + struct.pack(
+                            "<Qf",
+                            int(round(time_s * 1_000_000.0)),
+                            roll,
+                        )
+                    )
+                if index == int(round(5.0 * args.sample_rate_hz)):
+                    stream.write(
+                        HEAD
+                        + bytes([EV_ID])
+                        + struct.pack(
+                            "<QH",
+                            int(round(time_s * 1_000_000.0)),
+                            10,
+                        )
+                    )
     return 0
 
 

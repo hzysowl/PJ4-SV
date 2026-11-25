@@ -246,6 +246,31 @@ TEST(ApmBinLogTest, DecodesMessagesParametersStatusTextAndEvents) {
   EXPECT_EQ(filtered.markers.markers.size(), 4U);
 }
 
+TEST(ApmBinLogTest, RealVt14TimeBasesRemainWithinTheLogSpan) {
+  const QString path = qEnvironmentVariable("PJ_TEST_VT14_BIN");
+  if (path.isEmpty()) {
+    GTEST_SKIP() << "PJ_TEST_VT14_BIN is not configured";
+  }
+  pj_app::apbin::ApmBinLog log;
+  ASSERT_EQ(log.parse(path), std::string{});
+  ASSERT_TRUE(log.valid());
+  const auto* att = &log.messages().at("ATT");
+  ASSERT_FALSE(att->empty());
+  const auto& att_values = att->begin()->second;
+  const auto roll = std::ranges::find_if(
+      att_values, [](const auto& field) { return field.first == "Roll"; });
+  ASSERT_NE(roll, att_values.end());
+  ASSERT_FALSE(roll->second.empty());
+
+  const double gps_absolute_file_start =
+      log.info().file_first_time_s + log.info().gps_time_offset_s;
+  const double armed_delay_s =
+      log.info().flight_start_s - gps_absolute_file_start;
+  EXPECT_GT(log.info().file_first_time_s, 1000.0);
+  EXPECT_GT(log.info().gps_time_offset_s, 1.0e9);
+  EXPECT_NEAR(armed_delay_s, 0.00004, 0.001);
+}
+
 TEST(ApmBinLogTest, ReportsFilesWithoutFormatRecords) {
   QTemporaryDir temporary_dir;
   ASSERT_TRUE(temporary_dir.isValid());

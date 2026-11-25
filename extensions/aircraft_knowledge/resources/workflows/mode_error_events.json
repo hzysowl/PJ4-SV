@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "id": "mode_error_events",
+  "version": "1.0.0",
+  "title": "模式/错误事件关联",
+  "applicability": ["ArduPilot BIN", "需要定位模式切换、错误和状态文本的飞行阶段"],
+  "prerequisites": ["MODE", "ERR", "EV", "MSG"],
+  "units": {
+    "time": "s since first logged TimeUS"
+  },
+  "steps": [
+    {
+      "id": "events",
+      "title": "模式、错误、事件和状态文本",
+      "type": "events",
+      "messages": ["MODE", "ERR", "EV", "MSG"]
+    },
+    {
+      "id": "rate_timeline",
+      "title": "事件附近 RATE 时间轴完整性",
+      "type": "gaps",
+      "signal_id": "RATE.RDes@-"
+    }
+  ],
+  "criteria": [
+    {
+      "id": "manual_review",
+      "description": "事件时间接近不等于因果；必须结合字段窗口和背景资料人工复核。"
+    }
+  ],
+  "limitations": [
+    "事件索引最多返回 200 条并明确标记录截断。",
+    "RATE 间隔缺失不证明其他消息或整份日志缺失。"
+  ]
+}

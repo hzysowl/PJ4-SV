@@ -1,0 +1,10 @@
+{
+  "name": "pitch_rate_error_v1",
+  "version": 1,
+  "engine": "PJ4 DataProcessorService Python",
+  "formula": "expected - actual",
+  "unit": "deg/s",
+  "inputs": ["RATE.PDes", "RATE.P"],
+  "script": "# pj-script: python\nclass T:\n    @staticmethod\n    def create(params):\n        return T()\n    def calculate(self, time, value, *more_inputs):\n        return value - more_inputs[0]\n",
+  "binding_note": "Inputs are rebound per dataset, instance, and window."
+}

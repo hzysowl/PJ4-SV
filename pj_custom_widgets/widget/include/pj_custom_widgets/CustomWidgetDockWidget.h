@@ -4,17 +4,17 @@
 
 #include <QDomDocument>
 #include <QDomElement>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QPointer>
 #include <QString>
 #include <QStringList>
 #include <QWidget>
-#include <chrono>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
-#include <string>
 #include <utility>
 #include <vector>
 
@@ -25,9 +25,7 @@
 #include "pj_datastore/reader.hpp"
 #include "pj_plugins/host/widget_handle.hpp"
 #include "pj_runtime/IDataWidget.h"
-#include "pj_runtime/PlaybackControlHost.h"
 #include "pj_runtime/WidgetRuntimeHost.h"
-#include "pj_widgets/CoalescingTrigger.h"
 
 class QVBoxLayout;
 
@@ -46,8 +44,7 @@ class SessionManager;
 /// panel) and the dock pushes their values at the tracker time. Persisted as one `<CustomWidget>`
 /// element. A widget that cannot be created, or that was disabled after an error, shows a
 /// placeholder with the reason (isMissing(), missingReason()) and keeps its layout element as it
-/// was. Every widget is offered `pj.playback.v1` over the session's PlaybackEngine. GUI thread only.
-/// Lifetime and error policy: pj_custom_widgets/docs/ARCHITECTURE.md.
+/// was. GUI thread only. Lifetime and error policy: pj_custom_widgets/CLAUDE.md.
 class CustomWidgetDockWidget : public QWidget, public IDataWidget {
   Q_OBJECT
  public:
@@ -55,9 +52,6 @@ class CustomWidgetDockWidget : public QWidget, public IDataWidget {
       SessionManager* session, CatalogModel* catalog, ExtensionCatalogService* extensions, PlaybackEngine* playback,
       QWidget* parent = nullptr);
   ~CustomWidgetDockWidget() override;
-  /// Entries landing on a wired object topic bring an on_update at once, then at most one more per interval: a
-  /// progressive load commits many times a second, and a widget showing a whole topic reloads it on each.
-  static constexpr std::chrono::milliseconds kEntriesLandedInterval{250};
   /// The user-facing word for an input kind ("number", "text", "object"), shared with the config panel.
   static QString kindName(WidgetInputKind kind);
 
@@ -66,11 +60,6 @@ class CustomWidgetDockWidget : public QWidget, public IDataWidget {
   /// Where the dock records that it runs plugin code: added before the first call into a plugin
   /// instance, removed once that instance is destroyed. Null (the default) records nothing.
   void setActiveWidgetsMarker(std::shared_ptr<ActiveWidgetsMarker> marker);
-  /// The conversions behind `to_display_time` / `to_display_time_for_source` of the `pj.playback.v1`
-  /// the widget is offered. Read at bind time: set them before bindToWidget / xmlLoadState. Unset, the
-  /// widget is told those conversions are not supported.
-  void setPlaybackTimeMappers(
-      PlaybackControlHost::TimeMapper mapper, PlaybackControlHost::SourceTimeMapper source_mapper);
 
   /// Creates the widget `type` of plugin `plugin_id` and mounts it. Returns false when it cannot
   /// (library not installed, no such type, Qt build mismatch, creation failed or threw): the dock then
@@ -84,8 +73,6 @@ class CustomWidgetDockWidget : public QWidget, public IDataWidget {
     return this;
   }
   /// Pushes the values at `time` (display-axis seconds) to the widget when a wired sample changed.
-  /// Besides that, play/pause and new entries on a wired object topic each bring one deferred
-  /// on_update of the unchanged values (requestUpdate).
   void onTrackerTime(double time) override;
   /// Wires a dropped object topic to the first compatible input (see WidgetBindings::pickInput).
   bool tryAcceptObjectTopic(ObjectTopicId topic_id, sdk::BuiltinObjectType object_type, const QString& title) override;
@@ -99,6 +86,28 @@ class CustomWidgetDockWidget : public QWidget, public IDataWidget {
   void aboutToBeDiscarded() override;
 
   // --- state, for the side panel ---
+  /// Host bridge used by the aircraft-knowledge plugin. It exposes the current
+  /// session's datastore catalog and bounded scalar windows. Window times are
+  /// seconds since the source file's first logged TimeUS; the dataset mapping
+  /// (GPS sync, optional armed alignment, first retained sample) is returned in
+  /// each response.
+  [[nodiscard]] Q_INVOKABLE QJsonObject pj4DatasetSources() const;
+  [[nodiscard]] Q_INVOKABLE QJsonObject pj4ReadWindowData(
+      qint64 dataset_id, const QString& field_key, double t0_s, double t1_s,
+      int max_points) const;
+  /// Starts the shell's normal file-load path for a linked source. The result
+  /// carries a request_id that pj4SourceLoadStatus() can be polled with.
+  [[nodiscard]] Q_INVOKABLE QJsonObject pj4RequestSourceLoad(
+      const QString& source_path);
+  [[nodiscard]] Q_INVOKABLE QJsonObject pj4SourceLoadStatus(
+      qint64 request_id) const;
+  using SourceLoadStarter =
+      std::function<QJsonObject(const QString& source_path)>;
+  using SourceLoadStatusProvider =
+      std::function<QJsonObject(qint64 request_id)>;
+  void setPj4SourceLoadCallbacks(
+      SourceLoadStarter starter, SourceLoadStatusProvider status);
+
   [[nodiscard]] QString pluginId() const {
     return plugin_id_;
   }
@@ -165,15 +174,14 @@ class CustomWidgetDockWidget : public QWidget, public IDataWidget {
   void bindingsChanged();
   /// The widget's input list changed (after load_config or inputs_changed).
   void inputsChanged();
-  /// Persisted state changed through a user gesture (in the side panel, or in the widget's own UI as
-  /// the plugin reports with notify_config_changed) or a reconciliation that dropped wires; the shell
-  /// debounces it into an undo snapshot.
+  /// Persisted state changed through a user gesture or a reconciliation that dropped wires; the
+  /// shell debounces it into an undo snapshot.
   void workspaceChanged();
 
  private:
-  /// Runs `call` (one call into the plugin) with the call depth raised, so inputs_changed arriving meanwhile is
-  /// deferred, inside a catch. Returns the message of an exception that escaped it, nullopt when it returned
-  /// normally. A push asked for during the call is delivered when the outermost call returns.
+  /// Marks a call into the plugin; inputs_changed arriving meanwhile is deferred.
+  /// Runs `call` (one call into the plugin) inside a PluginCallScope and a catch. Returns the
+  /// message of an exception that escaped it, nullopt when it returned normally.
   template <typename Call>
   std::optional<QString> callPlugin(Call&& call) const;
   /// callPlugin that disables the panel when the call threw. False then: the handle is gone.
@@ -212,33 +220,17 @@ class CustomWidgetDockWidget : public QWidget, public IDataWidget {
   std::optional<std::vector<WidgetInput>> readInputs();
   void reconcileInputs();
   void onInputsChangedFromPlugin();
-  /// The widget's own state changed in its UI (notify_config_changed): a workspace change. Dropped when it
-  /// arrives from inside one of the plugin's own calls: what load_config or on_update brings is the host's
-  /// doing, and reporting it would turn an undo into a new step.
-  void onConfigChangedFromPlugin();
-  /// Runs `task` once from the event loop, however many times it is asked before it ran: `scheduled`
-  /// is the latch. Used for what must not run inside a call into the plugin.
-  template <typename Task>
-  void deferOnce(bool& scheduled, Task&& task);
-  /// One on_update of the values at currentPushTime() from the event loop, even when no wired sample
-  /// changed. Requests that arrive before it ran collapse into it, and it is dropped when an on_update
-  /// reached the widget meanwhile (the widget already saw the newer state).
-  void requestUpdate();
-  /// Identity of the content of the object topics the wires read: it moves when an entry is added,
-  /// evicted or rewritten. 0 when no wire reads an object topic.
-  [[nodiscard]] std::uint64_t wiredObjectContent() const;
   void reportMessage(DiagnosticLevel level, const QString& message) const;
   void afterBindingsEdited();
   /// For a drop that wired nothing: the app's message box naming the dropped kinds and the widget's
   /// inputs. Opened with show(), never exec(), so the drop handler does not nest an event loop.
   void showDropRejected(const std::vector<WidgetInputKind>& dropped_kinds);
   void afterCatalogChange(bool changed);
-  /// The next push reaches the widget whatever it holds, and forgets the samples kept from the previous
-  /// tick, which belong to the wires as they were. Only marked here: the values of a call in progress
-  /// (a widget spinning an event loop in on_update) still point into those samples.
+  /// The next push reaches the widget whatever it holds. Also forgets the samples kept from the
+  /// previous tick, which belong to the wires as they were.
   void invalidateRenderKey() {
     last_render_key_.reset();
-    samples_stale_ = true;
+    samples_.clear();
   }
   /// The last tracker time, or the playhead before the first tick.
   [[nodiscard]] double currentPushTime() const;
@@ -266,17 +258,11 @@ class CustomWidgetDockWidget : public QWidget, public IDataWidget {
   QDomDocument preserved_;  ///< verbatim element of a widget that could not be created
 
   WidgetBindings bindings_;
-  /// Turns a stored object entry into the canonical bytes the widget reads, for pushes and history alike.
-  ObjectPayloadEncoder object_encoder_;
-
-  PlaybackControlHost::TimeMapper time_mapper_;
-  PlaybackControlHost::SourceTimeMapper source_time_mapper_;
 
   // Destruction runs bottom-up: the handle (and with it the plugin's widget) first, then the
-  // registry the plugin may still hold, then the host services it points to, then the reader.
+  // registry the plugin may still hold, then the host service it points to, then the reader.
   DataReader reader_;
   std::unique_ptr<WidgetRuntimeHost> host_;
-  std::unique_ptr<PlaybackControlHost> playback_host_;  ///< null without a PlaybackEngine
   std::unique_ptr<ServiceRegistryBuilder> registry_;
   // mutable: saving the layout asks the plugin for its state (save_config), a non-const call.
   mutable std::optional<WidgetHandle> handle_;
@@ -284,12 +270,6 @@ class CustomWidgetDockWidget : public QWidget, public IDataWidget {
   mutable int plugin_call_depth_ = 0;
   std::uint64_t bind_generation_ = 0;  ///< bumped by every bind; a scheduled disable checks it
   bool reconcile_scheduled_ = false;
-  bool update_scheduled_ = false;
-  bool update_wanted_ = false;           ///< a requestUpdate no on_update has answered yet
-  bool tracker_push_scheduled_ = false;  ///< a tracker push deferred past a plugin's call (onTrackerTime)
-  bool samples_stale_ = false;           ///< samples_ belong to older wires; the next push clears them
-  /// wiredObjectContent() at the last on_update; the entries-landed trigger requests an update when it moved.
-  std::uint64_t object_content_ = 0;
   /// Identity of what the widget was last handed (see mixWireSample); unset = push unconditionally.
   std::optional<std::uint64_t> last_render_key_;
   double last_time_ = std::numeric_limits<double>::quiet_NaN();
@@ -297,12 +277,9 @@ class CustomWidgetDockWidget : public QWidget, public IDataWidget {
   // carries each wire's previous sample into the next tick (refreshWireSample).
   std::vector<std::optional<WireTarget>> targets_;
   std::vector<WireSample> samples_;
-  /// The wires' labels as last pushed: values_ point here, not into the wires, which an edit during a
-  /// call in progress may remove.
-  std::vector<std::string> labels_;
   std::vector<PJ_widget_value_t> values_;
-  /// Entries landing on a wired object topic: an update at once, then at most one per kEntriesLandedInterval.
-  CoalescingTrigger entries_landed_;
+  SourceLoadStarter pj4_source_load_starter_;
+  SourceLoadStatusProvider pj4_source_load_status_;
 };
 
 }  // namespace PJ

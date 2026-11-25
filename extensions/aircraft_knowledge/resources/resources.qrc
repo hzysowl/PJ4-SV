@@ -5,6 +5,11 @@
     <file alias="examples/demo-project/aircraft/demo-trainer-02.md">examples/demo-project/aircraft/demo-trainer-02.md</file>
     <file alias="examples/demo-project/logs/demo-flight.csv">examples/demo-project/logs/demo-flight.csv</file>
     <file alias="templates/aircraft-template.md">templates/aircraft-template.md</file>
+    <file alias="templates/PJ4_pitch_rate_error_v1.json">templates/PJ4_pitch_rate_error_v1.json</file>
     <file alias="analysis/analysis_worker.py">../analysis/analysis_worker.py</file>
+    <file alias="analysis/evidence_worker.py">../analysis/evidence_worker.py</file>
+    <file alias="workflows/attitude_rate_tracking.json">workflows/attitude_rate_tracking.json</file>
+    <file alias="workflows/power_change.json">workflows/power_change.json</file>
+    <file alias="workflows/mode_error_events.json">workflows/mode_error_events.json</file>
   </qresource>
 </RCC>

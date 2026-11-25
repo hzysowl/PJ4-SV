@@ -422,6 +422,7 @@ void ApmBinLog::reset() {
   semantic_resolver_.reset();
   info_ = {};
   format_count_ = 0;
+  file_first_time_s_ = 0.0;
   start_plot_time_s_ = 0.0;
   time_offset_s_ = 0.0;
 }
@@ -776,6 +777,30 @@ std::string ApmBinLog::parse(const QString& path) {
     }
   }
 
+  std::optional<double> file_first_time;
+  for (const auto& [message_name, instances] : messages_) {
+    const auto message_fields = field_name_to_index_.find(message_name);
+    if (message_fields == field_name_to_index_.end()) {
+      continue;
+    }
+    const auto time_index = message_fields->second.find("TimeUS");
+    if (time_index == message_fields->second.end()) {
+      continue;
+    }
+    for (const auto& [instance, message_data] : instances) {
+      static_cast<void>(instance);
+      if (time_index->second >= message_data.size()) {
+        continue;
+      }
+      for (const double timestamp : message_data[time_index->second].second) {
+        if (std::isfinite(timestamp) && (!file_first_time.has_value() || timestamp < *file_first_time)) {
+          file_first_time = timestamp;
+        }
+      }
+    }
+  }
+  file_first_time_s_ = file_first_time.value_or(0.0);
+
   applyMultipliers();
   applyTimeSync();
   if (!parseLogMessagesResources()) {
@@ -793,6 +818,10 @@ std::string ApmBinLog::parse(const QString& path) {
   info_.messages_skipped = messages_skipped;
   info_.messages_read = messages_read;
   info_.message_types = messages_.size();
+  info_.file_first_time_s = file_first_time_s_;
+  info_.gps_time_offset_s = time_offset_s_;
+  info_.gps_synchronized = std::abs(time_offset_s_) > 1e-9;
+  info_.flight_start_s = flightStartTimeSeconds().value_or(file_first_time_s_ + time_offset_s_);
   info_.start_plot_time_s = start_plot_time_s_;
   info_.time_offset_s = time_offset_s_;
   for (const auto& [name, instances] : messages_) {
@@ -814,6 +843,12 @@ void ApmBinLog::applyMultipliers() {
     for (auto& [instance, message_data] : instances) {
       static_cast<void>(instance);
       for (size_t index = 0; index < message_data.size() && index < multiplier_chars.size(); ++index) {
+        // TimeUS was already converted from microseconds to seconds above.
+        // FMTU multipliers describe the raw on-disk unit, so applying the time
+        // multiplier here would scale the shared clock a second time.
+        if (message_data[index].first == "TimeUS") {
+          continue;
+        }
         const auto multiplier = multipliers_.find(multiplier_chars[index]);
         if (multiplier == multipliers_.end() || std::abs(multiplier->second) < 1e-15 ||
             std::abs(multiplier->second - 1.0) < 1e-15) {
@@ -1155,6 +1190,14 @@ int64_t ApmBinLog::parameterTimestampNs() const {
     }
   }
   return earliest.has_value() ? secondsToNanoseconds(*earliest) : secondsToNanoseconds(300.0);
+}
+
+double ApmBinLog::fileFirstTimeSeconds() const {
+  return file_first_time_s_;
+}
+
+double ApmBinLog::gpsTimeOffsetSeconds() const {
+  return time_offset_s_;
 }
 
 }  // namespace pj_app::apbin

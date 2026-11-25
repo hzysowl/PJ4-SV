@@ -1,0 +1,428 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>AssistantPanel</class>
+ <widget class="QWidget" name="AssistantPanel">
+  <layout class="QVBoxLayout" name="mainLayout">
+   <property name="spacing">
+    <number>4</number>
+   </property>
+   <item>
+    <layout class="QHBoxLayout" name="compactToolbar">
+     <item>
+      <widget class="QLabel" name="assistantOwnerLabel">
+       <property name="text">
+        <string>尚未打开飞机</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="assistantAircraftSummaryLabel">
+       <property name="text">
+        <string>飞机：—</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="assistantLogSummaryLabel">
+       <property name="text">
+        <string>日志: 0</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="assistantModelSummaryLabel">
+       <property name="text">
+        <string>模型：未配置</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="assistantStateLabel">
+       <property name="text">
+        <string>空闲</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="compactSpacer">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="newAssistantSessionButton">
+       <property name="text">
+        <string>新建会话</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="assistantSettingsButton">
+       <property name="text">
+        <string>API 设置...</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QToolButton" name="assistantSidebarToggleButton">
+       <property name="text">
+        <string>侧栏</string>
+       </property>
+       <property name="checkable">
+        <bool>true</bool>
+       </property>
+       <property name="checked">
+        <bool>true</bool>
+       </property>
+       <property name="toolButtonStyle">
+        <enum>Qt::ToolButtonTextOnly</enum>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="capabilityLayout">
+     <item>
+      <widget class="QLabel" name="assistantCapabilityLabel">
+       <property name="text">
+        <string>能力：档案/历史报告；PJ4 原始字段与时间窗；整份日志质量、FFT 与 SmartTune 分析。</string>
+       </property>
+       <property name="wordWrap">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QCheckBox" name="assistantForceRefreshCheckBox">
+       <property name="text">
+        <string>分析工具重新计算</string>
+       </property>
+       <property name="toolTip">
+        <string>勾选后，run_log_quality/run_fft 会绕过缓存并启动真实分析进程。</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="scopeToggleLayout">
+     <item>
+      <widget class="QToolButton" name="assistantScopeToggleButton">
+       <property name="text">
+        <string>发送范围与内容预览</string>
+       </property>
+       <property name="checkable">
+        <bool>true</bool>
+       </property>
+       <property name="checked">
+        <bool>false</bool>
+       </property>
+       <property name="arrowType">
+        <enum>Qt::RightArrow</enum>
+       </property>
+       <property name="toolButtonStyle">
+        <enum>Qt::ToolButtonTextBesideIcon</enum>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="scopeSpacer">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+      </spacer>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QTextBrowser" name="assistantScopePreview">
+     <property name="maximumSize">
+      <size>
+       <width>16777215</width>
+       <height>130</height>
+      </size>
+     </property>
+     <property name="visible">
+      <bool>false</bool>
+     </property>
+     <property name="markdown">
+      <string>发送范围默认折叠。展开后可检查本轮飞机、日志、历史报告和问题预览。</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QSplitter" name="assistantSplitter">
+     <property name="childrenCollapsible">
+      <bool>true</bool>
+     </property>
+     <property name="orientation">
+      <enum>Qt::Horizontal</enum>
+     </property>
+     <widget class="QWidget" name="chatPane">
+      <layout class="QVBoxLayout" name="chatLayout">
+       <property name="spacing">
+        <number>4</number>
+       </property>
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+       <item>
+        <widget class="QTextBrowser" name="assistantConversationView">
+         <property name="openExternalLinks">
+          <bool>false</bool>
+         </property>
+         <property name="markdown">
+          <string>助手只读取当前飞机已登记的资料、报告和日志。原始日志不会上传，分析由本地 SmartTune 执行。</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPlainTextEdit" name="assistantPromptEdit">
+         <property name="minimumSize">
+          <size>
+           <width>0</width>
+           <height>76</height>
+          </size>
+         </property>
+         <property name="maximumSize">
+          <size>
+           <width>16777215</width>
+           <height>110</height>
+          </size>
+         </property>
+         <property name="placeholderText">
+          <string>询问当前飞机资料、历史报告，或明确要求运行质量检查/FFT 分析...</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="sendLayout">
+         <item>
+          <widget class="QPushButton" name="assistantSendButton">
+           <property name="text">
+            <string>发送</string>
+           </property>
+           <property name="minimumSize">
+            <size>
+             <width>92</width>
+             <height>32</height>
+            </size>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="assistantStopButton">
+           <property name="text">
+            <string>停止</string>
+           </property>
+           <property name="enabled">
+            <bool>false</bool>
+           </property>
+           <property name="minimumSize">
+            <size>
+             <width>92</width>
+             <height>32</height>
+            </size>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QProgressBar" name="assistantProgress">
+           <property name="maximum">
+            <number>0</number>
+           </property>
+           <property name="visible">
+            <bool>false</bool>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="assistantOutputSidebar">
+      <property name="minimumSize">
+       <size>
+        <width>320</width>
+        <height>0</height>
+       </size>
+      </property>
+      <layout class="QVBoxLayout" name="sidebarLayout">
+       <property name="spacing">
+        <number>4</number>
+       </property>
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+       <item>
+        <widget class="QComboBox" name="assistantTurnSelector"/>
+       </item>
+       <item>
+        <widget class="QLabel" name="assistantTurnMetaLabel">
+         <property name="text">
+          <string>尚无回答</string>
+         </property>
+         <property name="wordWrap">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QTabWidget" name="assistantOutputTabs">
+         <property name="currentIndex">
+          <number>0</number>
+         </property>
+         <widget class="QWidget" name="draftTab">
+          <attribute name="title">
+           <string>草稿</string>
+          </attribute>
+          <layout class="QVBoxLayout" name="draftLayout">
+           <item>
+            <widget class="QTabWidget" name="assistantDraftTabs">
+             <property name="currentIndex">
+              <number>0</number>
+             </property>
+             <widget class="QWidget" name="draftPreviewTab">
+              <attribute name="title">
+               <string>预览</string>
+              </attribute>
+              <layout class="QVBoxLayout" name="draftPreviewLayout">
+               <item>
+                <widget class="QTextBrowser" name="assistantDraftPreview">
+                 <property name="openExternalLinks">
+                  <bool>false</bool>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </widget>
+             <widget class="QWidget" name="draftRawTab">
+              <attribute name="title">
+               <string>Markdown 原文</string>
+              </attribute>
+              <layout class="QVBoxLayout" name="draftRawLayout">
+               <item>
+                <widget class="QPlainTextEdit" name="assistantDraftEdit">
+                 <property name="placeholderText">
+                  <string>助手完成后在此显示可编辑 Markdown。只有点击“保存为分析记录”才会写入项目。</string>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </widget>
+            </widget>
+           </item>
+           <item>
+            <layout class="QHBoxLayout" name="draftButtonsLayout">
+             <item>
+              <widget class="QPushButton" name="assistantCopyDraftButton">
+               <property name="text">
+                <string>复制 Markdown</string>
+               </property>
+               <property name="enabled">
+                <bool>false</bool>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="assistantSaveDraftButton">
+               <property name="text">
+                <string>保存此回答的分析记录</string>
+               </property>
+               <property name="enabled">
+                <bool>false</bool>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </item>
+          </layout>
+         </widget>
+         <widget class="QWidget" name="sourcesTab">
+          <attribute name="title">
+           <string>来源</string>
+          </attribute>
+          <layout class="QVBoxLayout" name="sourcesLayout">
+           <item>
+            <widget class="QLabel" name="assistantSourceStateLabel">
+             <property name="text">
+              <string>尚无来源</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QListWidget" name="assistantSourcesList"/>
+           </item>
+           <item>
+            <widget class="QTextBrowser" name="assistantSourceDetail"/>
+           </item>
+          </layout>
+         </widget>
+         <widget class="QWidget" name="executionTab">
+          <attribute name="title">
+           <string>执行记录</string>
+          </attribute>
+          <layout class="QVBoxLayout" name="executionLayout">
+           <item>
+            <widget class="QTreeWidget" name="assistantExecutionTree">
+             <property name="rootIsDecorated">
+              <bool>true</bool>
+             </property>
+             <property name="alternatingRowColors">
+              <bool>true</bool>
+             </property>
+             <column>
+              <property name="text">
+               <string>时间 / 事件</string>
+              </property>
+             </column>
+             <column>
+              <property name="text">
+               <string>状态</string>
+              </property>
+             </column>
+            </widget>
+           </item>
+           <item>
+            <widget class="QTextBrowser" name="assistantExecutionDetail">
+             <property name="maximumSize">
+              <size>
+               <width>16777215</width>
+               <height>150</height>
+              </size>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

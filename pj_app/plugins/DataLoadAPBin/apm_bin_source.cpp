@@ -528,6 +528,18 @@ PJ::Status ApmBinSource::publish() {
       {"message_instances", log_->info().message_instances},
       {"parameters", log_->parameters().size()},
       {"status_messages", log_->statusRecords().size()},
+      {"time_basis",
+       {
+           {"name", "ardupilot_file_timeus_with_optional_gps_and_armed_alignment"},
+           {"file_first_timeus_ns", toTimestamp(log_->info().file_first_time_s)},
+           {"gps_time_offset_ns", toTimestamp(log_->info().gps_time_offset_s)},
+           {"gps_synchronized", log_->info().gps_synchronized},
+           {"flight_start_ns", toTimestamp(log_->info().flight_start_s)},
+           {"align_to_flight_start", marker_options_.align_to_flight_start},
+           {"alignment_shift_ns", alignmentShiftNanoseconds()},
+           {"published_file_first_ns",
+            outputTimestamp(log_->info().file_first_time_s + log_->info().gps_time_offset_s)},
+       }},
   };
   (void)runtimeHost().setDatasetMetadata(metadata.dump());
   finish_progress();

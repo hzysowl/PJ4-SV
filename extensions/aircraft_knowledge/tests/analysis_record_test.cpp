@@ -134,5 +134,71 @@ TEST(AircraftKnowledgeAnalysisRecord, SaveFailureKeepsOutcomeForRetry) {
   EXPECT_EQ(outcome.response_json, original_response);
 }
 
+TEST(AircraftKnowledgeAnalysisRecord, QualityReportDoesNotInventMappedSamples) {
+  AnalysisOutcome outcome;
+  outcome.status = AnalysisOutcomeStatus::kSuccess;
+  outcome.context.action = AnalysisAction::kQuality;
+  outcome.response = QJsonObject{
+      {QStringLiteral("analysis_semantics_version"), 2},
+      {QStringLiteral("engine"),
+       QJsonObject{
+           {QStringLiteral("version"), QStringLiteral("3.5.0")},
+           {QStringLiteral("commit"), QStringLiteral("a8eb189")},
+           {QStringLiteral("rules_sha256"), QString(64, u'a')},
+           {QStringLiteral("entrypoint"),
+            QStringLiteral("smarttune.services.analysis.get_log_quality")},
+       }},
+      {QStringLiteral("analysis_scope"),
+       QJsonObject{
+           {QStringLiteral("duration_s"), 20.0},
+           {QStringLiteral("manual_log_interval_applied"), false},
+       }},
+      {QStringLiteral("result"),
+       QJsonObject{
+           {QStringLiteral("duration_s"), 20.0},
+           {QStringLiteral("quality"),
+            QJsonObject{
+                {QStringLiteral("score"), 70},
+                {QStringLiteral("rating"), QStringLiteral("MARGINAL")},
+            }},
+           {QStringLiteral("data_completeness"),
+            QJsonArray{
+                QJsonObject{
+                    {QStringLiteral("name"), QStringLiteral("Magnetometer")},
+                    {QStringLiteral("samples"), QJsonValue::Null},
+                    {QStringLiteral("status"), QStringLiteral("unknown")},
+                    {QStringLiteral("required"), false},
+                    {QStringLiteral("note"),
+                     QStringLiteral("source may be absent, unmapped, or unsupported")},
+                },
+                QJsonObject{
+                    {QStringLiteral("name"), QStringLiteral("Motor")},
+                    {QStringLiteral("samples"), QJsonValue::Null},
+                    {QStringLiteral("status"), QStringLiteral("unknown")},
+                    {QStringLiteral("required"), false},
+                    {QStringLiteral("note"),
+                     QStringLiteral("absence is not proven")},
+                },
+            }},
+           {QStringLiteral("rate_consistency"),
+            QJsonArray{
+                QJsonObject{
+                    {QStringLiteral("source"), QStringLiteral("RATE/PID")},
+                    {QStringLiteral("sample_rate_hz"), 400},
+                    {QStringLiteral("jitter_percent"), 1.0},
+                    {QStringLiteral("drop_rate_percent"), 0.2},
+                },
+            }},
+       }},
+  };
+  const QString report = analysisReportMarkdown(outcome);
+  EXPECT_TRUE(report.contains(
+      QStringLiteral("| Magnetometer | 未知 | 未知/未判定 | 否 |")));
+  EXPECT_TRUE(report.contains(
+      QStringLiteral("| Motor | 未知 | 未知/未判定 | 否 |")));
+  EXPECT_TRUE(report.contains(QStringLiteral("不代表整份日志完整")));
+  EXPECT_TRUE(report.contains(QStringLiteral("分析语义版本")));
+}
+
 }  // namespace
 }  // namespace aircraft_knowledge

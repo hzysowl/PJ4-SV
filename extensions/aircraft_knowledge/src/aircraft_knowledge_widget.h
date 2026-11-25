@@ -9,7 +9,15 @@
 #include <optional>
 
 #include "analysis_runner.h"
+#include "assistant_panel.h"
+#include "log_evidence_runner.h"
 #include "project_store.h"
+
+class QComboBox;
+class QLabel;
+class QPushButton;
+class QTableWidget;
+class QTextBrowser;
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -18,6 +26,8 @@ class AircraftKnowledgeWidget;
 QT_END_NAMESPACE
 
 namespace aircraft_knowledge {
+
+class LogEvidencePlot;
 
 /// Main knowledge-base panel created by the Widget plugin. It owns its project
 /// view state; the project files remain ordinary user files outside the
@@ -28,6 +38,8 @@ class AircraftKnowledgeWidget final : public QWidget {
  public:
   explicit AircraftKnowledgeWidget(QWidget* parent = nullptr);
   ~AircraftKnowledgeWidget() override;
+
+  void setPj4DataProvider(std::shared_ptr<Pj4DataProvider> provider);
 
   /// Persists only panel routing (project folder, selected aircraft and tab).
   /// Aircraft content remains in the project's Markdown files.
@@ -59,11 +71,38 @@ class AircraftKnowledgeWidget final : public QWidget {
   void addLog();
   void relinkSelectedLog();
   void removeSelectedLog();
+  void loadSelectedLogInPj4();
+  void updateLogSourceStatus();
   void startAnalysis(AnalysisAction action);
   void cancelAnalysis();
   bool saveAnalysisResult();
   void onAnalysisFinished(const AnalysisOutcome& outcome);
+  void onAssistantSaveRequested(const ai::AssistantDraftRecord& draft);
+  void setupResearchTab();
+  void refreshWorkflowCombo();
+  void updateResearchTable();
+  void updateResearchState();
+  void runSelectedWorkflow();
+  void saveEvidenceResult();
+  void locateSelectedEvidence();
+  void showPj4HostCatalog();
+  void diagnosePj4HostWindow();
+  void showAssistantEvidenceWindow(const QJsonObject& response);
+  void setEvidenceResponse(const QJsonObject& response);
+  void addConfigurationRecord();
+  void addSortieRecord();
+  void addStructuredIssue(IssueRecord issue);
+  void addModificationRecord();
+  void addRetestRecord();
+  void advanceSelectedIssue();
+  void undoSelectedIssueStatus();
+  bool appendMarkdownAndSave(const QString& markdown);
+  [[nodiscard]] QString selectedResearchType() const;
+  [[nodiscard]] QString selectedResearchId() const;
+  void onEvidenceFinished(const EvidenceOutcome& outcome);
+  [[nodiscard]] ai::AssistantContext assistantContext() const;
   void updateAnalysisState();
+  [[nodiscard]] int selectedLogRow() const;
   const LogReference* selectedLog() const;
   void filterAircraft(const QString& text);
   void updatePreview();
@@ -79,9 +118,22 @@ class AircraftKnowledgeWidget final : public QWidget {
 
   std::unique_ptr<Ui::AircraftKnowledgeWidget> ui_;
   std::unique_ptr<AnalysisRunner> analysis_runner_;
+  std::unique_ptr<LogEvidenceRunner> evidence_runner_;
+  std::shared_ptr<Pj4DataProvider> pj4_data_;
   QTimer recovery_timer_;
   std::optional<Project> project_;
   std::optional<AnalysisOutcome> last_analysis_;
+  std::optional<EvidenceOutcome> last_evidence_;
+  QWidget* researchTab_ = nullptr;
+  QComboBox* workflowCombo_ = nullptr;
+  QPushButton* runWorkflowButton_ = nullptr;
+  QPushButton* saveEvidenceButton_ = nullptr;
+  QPushButton* locateEvidenceButton_ = nullptr;
+  QLabel* evidenceStatusLabel_ = nullptr;
+  QTableWidget* researchTable_ = nullptr;
+  QTextBrowser* evidencePreview_ = nullptr;
+  LogEvidencePlot* evidencePlot_ = nullptr;
+  bool evidence_saved_ = false;
   int current_aircraft_ = -1;
   bool dirty_ = false;
   bool switching_aircraft_ = false;
