@@ -495,7 +495,10 @@ DirectoryDiscovery discoverExtensionDirectoryOutOfProcess(const QString& ext_roo
   if (!check.ok) {
     // A helper that never produced a verdict (spawn failure, crash, timeout) is
     // reported as-is: the payload is unproven, not proven bad.
-    result.error = check.parent_error.isEmpty() ? u"plugin admission helper failed"_s : check.parent_error;
+    result.error = !check.parent_error.isEmpty()
+                       ? check.parent_error
+                       : (!check.diagnostics.isEmpty() ? check.diagnostics.constFirst().message
+                                                       : u"plugin admission helper failed"_s);
     return result;
   }
 
@@ -943,8 +946,25 @@ void ExtensionManager::installFromLocalZip(const QString& zip_path) {
     // A staged uninstall already dropped the id from installed_: without this check the fresh-install branch below
     // would clear the destination and the pending removal would vanish. doInstall() refuses the same case.
     if (hasPendingUninstall(ext_id)) {
-      fail(ext_id, QString("Uninstall of \"%1\" is staged; restart to apply it before installing again").arg(ext_id));
-      return;
+      // An explicit reinstall supersedes an uninstall the user staged earlier
+      // in the same running session. The DSO is still mapped, so the new
+      // payload remains a next-restart replacement; clearing the journal and
+      // disabled tombstone is what makes that restart load the reinstall.
+      const QString intent = removalIntentPath(extensions_dir_, ext_id);
+      if (QFile::exists(intent) && !QFile::remove(intent)) {
+        fail(ext_id, QString("Could not cancel the pending uninstall of \"%1\"").arg(ext_id));
+        return;
+      }
+      const auto staged = staged_uninstalls_.constFind(ext_id);
+      if (staged != staged_uninstalls_.constEnd() &&
+          QFile::exists(pendingUninstallMarkerPath(staged->path)) &&
+          !QFile::remove(pendingUninstallMarkerPath(staged->path))) {
+        fail(ext_id, QString("Could not cancel the pending uninstall marker of \"%1\"").arg(ext_id));
+        return;
+      }
+      staged_uninstalls_.remove(ext_id);
+      setEnabled(ext_id, true);
+      refreshInstalledFromDisk();
     }
 
     // The full ABI/SDK gate precedes both branches below, so an incompatible archive neither reaches the extensions dir

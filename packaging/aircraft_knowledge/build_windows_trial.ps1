@@ -7,7 +7,7 @@
   Reuses PlotJuggler's pinned Conan graph, windeployqt staging and Qt Installer
   Framework tools. It first creates a portable ZIP, then the offline installer.
   The package contains PlotJuggler 4.1.0, aircraft-knowledge 0.6.0,
-  data_load_apbin 1.2.0, the default layout, templates and synthetic examples.
+  data_load_apbin 1.3.0, the default layout, templates and synthetic examples.
 #>
 param(
   [switch]$SkipBuild,
@@ -18,6 +18,7 @@ param(
   [string]$AnalysisPython = "python",
   [string]$OutDir = "",
   [string]$StageDir = "",
+  [string]$AppExe = "",
   [string]$KnowledgePluginDll = "",
   [string]$KnowledgePluginManifest = "",
   [switch]$PortableOnly
@@ -171,10 +172,12 @@ if (Test-Path -LiteralPath $StageDir) {
 }
 New-Item -ItemType Directory -Force -Path $stageBin,$stagePlugins,$shareDir,$stageMeta | Out-Null
 
-$appCandidates = @(
+$appCandidates = if ($AppExe) {
+  @(Resolve-RepoPath $AppExe)
+} else { @(
   (Join-Path $BuildDir "pj_app\RelWithDebInfo\plotjuggler4.exe"),
   (Join-Path $BuildDir "pj_app\Release\plotjuggler4.exe")
-)
+) }
 $appExe = $appCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 if (-not $appExe) {
   Fail "plotjuggler4.exe not found under $BuildDir"
@@ -354,7 +357,7 @@ Install-LocalPlugin "aircraft-knowledge" `
 Install-LocalPlugin "data_load_apbin" `
   (Join-Path $pluginOut "data_load_apbin.dll") `
   (Join-Path $pluginOut "DataLoadAPBinPlugin.pjmanifest.json") `
-  "1.2.0"
+  "1.3.0"
 
 foreach ($networkFile in @(
   (Join-Path $stageBin "Qt6Network.dll"),
@@ -430,7 +433,7 @@ $buildInfo = @(
   "minimum_sdk=0.39.0",
   "Qt=$qtVersion msvc2022_64",
   "aircraft-knowledge=0.6.0",
-  "data_load_apbin=1.2.0",
+  "data_load_apbin=1.3.0",
   "assistant_transport=Qt6Network non-streaming Chat Completions",
   "assistant_tools=read_aircraft_context,read_analysis_report,run_log_quality,run_fft,list_log_signals,read_log_window,analyze_log_window,show_log_window,run_analysis_workflow,list_pj4_datasets,read_pj4_window,analyze_pj4_window,show_pj4_window,compare_pj4_windows",
   "evidence_tools=list_log_signals,read_log_window,analyze_log_window,show_log_window,run_analysis_workflow",

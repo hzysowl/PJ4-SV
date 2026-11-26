@@ -3048,6 +3048,7 @@ void MainWindow::onDatasetInfoRequested(DatasetId dataset_id) {
   auto* dialog = new DatasetInfoDialog(
       name, manager.datasetSourcePath(dataset_id), manager.sourceRecord(dataset_id),
       manager.datasetMetadata(dataset_id), this);
+  dialog->setParameterDatasets(session_->catalogModel(), manager, dataset_id);
   dialog->show();
 }
 

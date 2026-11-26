@@ -477,6 +477,11 @@ if(PJ_BUILD_DATALOAD_APBIN AND NOT EMSCRIPTEN)
     add_subdirectory(pj_app/plugins/DataLoadAPBin)
 endif()
 
+option(PJ_BUILD_DATALOAD_SLG "Build the installable SVehicle SLog extension" ON)
+if(PJ_BUILD_DATALOAD_SLG AND NOT EMSCRIPTEN)
+    add_subdirectory(pj_app/plugins/DataLoadSLG)
+endif()
+
 # Optional aircraft product knowledge-base trial extension. This remains a
 # normal Widget DSO so the host stays domain-neutral and the product data never
 # enters the application installation tree.

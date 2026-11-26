@@ -1,0 +1,10 @@
+{
+  "id": "data_load_slg",
+  "name": "SVehicle SLG Loader",
+  "version": "1.0.0",
+  "description": "Import SVehicle SLog telemetry, logged parameters and timed messages.",
+  "category": "data_loader",
+  "license": "MPL-2.0",
+  "file_extensions": [".slg", ".slog"],
+  "min_plotjuggler_version": "4.1.0"
+}

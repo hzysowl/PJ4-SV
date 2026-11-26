@@ -3,12 +3,26 @@
 
 #include "ui/DatasetInfoDialog.h"
 
+#include <QComboBox>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSaveFile>
+#include <QTabWidget>
+#include <QTableWidget>
 #include <QTreeWidgetItem>
+#include <QVBoxLayout>
+#include <algorithm>
 
+#include "pj_runtime/CatalogModel.h"
 #include "ui_DatasetInfoDialog.h"
 using namespace Qt::StringLiterals;
 
@@ -133,7 +147,14 @@ DatasetInfoDialog::DatasetInfoDialog(
   if (metadata != nullptr && !metadata->json.isEmpty()) {
     const QString title =
         metadata->plugin_id.isEmpty() ? tr("Loader metadata") : tr("Loader metadata (%1)").arg(metadata->plugin_id);
-    addJsonSection(tree, title, metadata->json);
+    const auto parsed = QJsonDocument::fromJson(metadata->json.toUtf8());
+    if (parsed.isObject() && parsed.object().value("parameter_snapshot"_L1).isObject()) {
+      QJsonObject facts = parsed.object();
+      facts.remove("parameter_snapshot"_L1);
+      addJsonSection(tree, title, QString::fromUtf8(QJsonDocument(facts).toJson(QJsonDocument::Compact)));
+    } else {
+      addJsonSection(tree, title, metadata->json);
+    }
   }
 
   tree->expandAll();
@@ -142,6 +163,142 @@ DatasetInfoDialog::DatasetInfoDialog(
   if (parent != nullptr) {
     const QPoint centre = parent->mapToGlobal(parent->rect().center());
     move(centre.x() - width() / 2, centre.y() - height() / 2);
+  }
+}
+
+void DatasetInfoDialog::setParameterDatasets(
+    const CatalogModel& catalog, const SessionManager& manager, DatasetId selected) {
+  QList<ParameterDataset> datasets;
+  for (const auto& [id, dataset_name] : catalog.datasets()) {
+    if (const auto* metadata = manager.datasetMetadata(id)) {
+      datasets.append({id, dataset_name, manager.datasetSourcePath(id), metadata->json});
+    }
+  }
+  setParameterDatasets(std::move(datasets), selected);
+}
+
+void DatasetInfoDialog::setParameterDatasets(QList<ParameterDataset> datasets, DatasetId selected) {
+  struct Snapshot {
+    QString label;
+    QString path;
+    QJsonObject rows;
+    qint64 reported;
+  };
+  QList<Snapshot> snapshots;
+  int selected_index = -1;
+  for (const auto& dataset : datasets) {
+    const auto metadata = QJsonDocument::fromJson(dataset.metadata_json.toUtf8()).object();
+    const auto rows = metadata.value("parameter_snapshot"_L1).toObject();
+    if (rows.isEmpty()) {
+      continue;
+    }
+    if (dataset.id == selected) {
+      selected_index = static_cast<int>(snapshots.size());
+    }
+    snapshots.append(
+        {tr("%1 (dataset #%2)").arg(dataset.name).arg(dataset.id), dataset.path, rows,
+         metadata.value("parameters"_L1).toInteger(rows.size())});
+  }
+  if (snapshots.isEmpty()) {
+    return;
+  }
+
+  auto* tabs = new QTabWidget;
+  ui_->verticalLayout->removeWidget(ui_->treeInfo);
+  tabs->addTab(ui_->treeInfo, tr("Info"));
+  auto* page = new QWidget;
+  auto* layout = new QVBoxLayout(page);
+  auto* files = new QComboBox;
+  files->setObjectName("parameterDatasetPicker"_L1);
+  files->setAccessibleName(tr("Parameter source dataset"));
+  for (const auto& snapshot : snapshots) {
+    files->addItem(snapshot.label);
+  }
+  auto* path = new QLabel;
+  path->setTextFormat(Qt::PlainText);
+  path->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  path->setWordWrap(true);
+  auto* filter = new QLineEdit;
+  filter->setPlaceholderText(tr("Filter by parameter name, value, or unit"));
+  filter->setClearButtonEnabled(true);
+  auto* table = new QTableWidget(0, 4);
+  table->setObjectName("datasetParameterTable"_L1);
+  table->setHorizontalHeaderLabels({tr("Name"), tr("Value"), tr("Default"), tr("Unit")});
+  table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  table->setSelectionBehavior(QAbstractItemView::SelectRows);
+  table->setAlternatingRowColors(true);
+  table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+  auto* count = new QLabel;
+  auto* export_button = new QPushButton(tr("Export parameters…"));
+  layout->addWidget(files);
+  layout->addWidget(path);
+  layout->addWidget(filter);
+  layout->addWidget(table);
+  layout->addWidget(count);
+  layout->addWidget(export_button);
+  tabs->addTab(page, tr("Parameters"));
+  ui_->verticalLayout->addWidget(tabs);
+
+  const auto refresh = [files, path, filter, table, count, snapshots]() {
+    if (files->currentIndex() < 0) {
+      return;
+    }
+    const auto& snapshot = snapshots.at(files->currentIndex());
+    path->setText(snapshot.path);
+    table->setSortingEnabled(false);
+    table->setRowCount(0);
+    const QString query = filter->text().trimmed();
+    for (auto it = snapshot.rows.begin(); it != snapshot.rows.end(); ++it) {
+      const auto cells = it.value().toArray();
+      const auto value = cells.isEmpty() ? it.value() : cells.at(0);
+      const QString value_text = value.isDouble() ? QString::number(value.toDouble(), 'g', 12) : scalarText(value);
+      const QString unit = cells.size() > 2 ? cells.at(2).toString() : QString();
+      if (!(it.key() + u' ' + value_text + u' ' + unit).contains(query, Qt::CaseInsensitive)) {
+        continue;
+      }
+      const int row = table->rowCount();
+      table->insertRow(row);
+      table->setItem(row, 0, new QTableWidgetItem(it.key()));
+      table->setItem(row, 1, new QTableWidgetItem(value_text));
+      table->setItem(
+          row, 2,
+          new QTableWidgetItem(
+              cells.size() > 1 && cells.at(1).isDouble() ? QString::number(cells.at(1).toDouble(), 'g', 12)
+                                                         : QString()));
+      table->setItem(row, 3, new QTableWidgetItem(unit));
+    }
+    table->setSortingEnabled(true);
+    QString summary = tr("%1 of %2 parameters shown").arg(table->rowCount()).arg(snapshot.rows.size());
+    if (snapshot.reported > snapshot.rows.size()) {
+      summary += tr(" (%1 in file; use the import dialog for the complete list)").arg(snapshot.reported);
+    }
+    count->setText(summary);
+  };
+  connect(files, &QComboBox::currentIndexChanged, this, refresh);
+  connect(filter, &QLineEdit::textChanged, this, refresh);
+  connect(export_button, &QPushButton::clicked, this, [this, files, snapshots]() {
+    const auto& snapshot = snapshots.at(files->currentIndex());
+    const auto target = QFileDialog::getSaveFileName(
+        this, tr("Export parameters"), QFileInfo(snapshot.path).completeBaseName() + u".param"_s,
+        tr("Parameter files (*.param);;All files (*)"));
+    if (target.isEmpty()) {
+      return;
+    }
+    QSaveFile file(target);
+    QByteArray bytes;
+    for (auto it = snapshot.rows.begin(); it != snapshot.rows.end(); ++it) {
+      const auto cells = it.value().toArray();
+      const auto value = cells.isEmpty() ? it.value() : cells.at(0);
+      bytes += it.key().toUtf8() + '\t' + QByteArray::number(value.toDouble(), 'g', 12) + '\n';
+    }
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+      QMessageBox::warning(this, tr("Export parameters"), file.errorString());
+    }
+  });
+  files->setCurrentIndex(std::max(0, selected_index));
+  refresh();
+  if (selected_index >= 0) {
+    tabs->setCurrentWidget(page);
   }
 }
 

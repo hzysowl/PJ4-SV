@@ -33,7 +33,7 @@
 constexpr const char* kApmBinDialogManifest = R"({
   "id": "data_load_apbin_dialog",
   "name": "ArduPilot BIN",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Inspect ArduPilot parameters, status text, and decoded file statistics."
 })";
 
@@ -522,11 +522,23 @@ PJ::Status ApmBinSource::publish() {
     return status;
   }
 
+  nlohmann::json snapshot = nlohmann::json::object();
+  const auto& parameter_metadata = getAPMParameterMetadata();
+  for (const Parameter& parameter : log_->parameters()) {
+    // Stay below the host's 16,384-node metadata limit. The import dialog
+    // still shows the complete list, as does the published parameter topic.
+    if (snapshot.size() >= 3000) break;
+    const auto details = parameter_metadata.find(parameter.name);
+    snapshot[QString::fromUtf8(parameter.name).toStdString()] = {
+        parameter.value, parameter.default_value,
+        details == parameter_metadata.end() ? "" : details->second.units};
+  }
   const nlohmann::json metadata = {
       {"format", "ardupilot_dataflash_bin"},
       {"message_types", log_->info().message_types},
       {"message_instances", log_->info().message_instances},
       {"parameters", log_->parameters().size()},
+      {"parameter_snapshot", std::move(snapshot)},
       {"status_messages", log_->statusRecords().size()},
       {"time_basis",
        {

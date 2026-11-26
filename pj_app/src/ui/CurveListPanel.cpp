@@ -11,7 +11,7 @@
 #include <QHBoxLayout>
 #include <QHash>
 #include <QIcon>
-#include <QJsonObject>
+#include <QJsonDocument>`r`n#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLineF>
@@ -75,7 +75,7 @@ QPixmap makeOmittedGlyph(const QPixmap& base, const QColor& ink, const QColor& h
   const qreal width = base.width();
   const qreal height = base.height();
   const qreal inset = qMax<qreal>(2.0, width * 0.12);
-  const QLineF slash(inset, inset, width - inset, height - inset);  // top-left â†’ bottom-right
+  const QLineF slash(inset, inset, width - inset, height - inset);  // top-left â†?bottom-right
   const qreal ink_width = qMax<qreal>(1.0, width * 0.05);
   const qreal halo_width = ink_width + qMax<qreal>(1.0, width * 0.045);  // background gap around the slash
   painter.setPen(QPen(halo, halo_width, Qt::SolidLine, Qt::RoundCap));
@@ -446,7 +446,7 @@ QString CurveListPanel::rowTooltip(const QString& catalog_key, const QString& tr
     constexpr qsizetype kMaxDescriptionChars = 500;
     QString description = metadata.value(QLatin1StringView(sdk::kDescriptionMetadataKey)).toString();
     if (description.size() > kMaxDescriptionChars) {
-      description = description.first(kMaxDescriptionChars) + u'â€¦';
+      description = description.first(kMaxDescriptionChars) + u'â€?;
     }
     if (!description.isEmpty()) {
       lines << tr("<span style=\"font-weight:600\">Description:</span> %1")
@@ -522,7 +522,7 @@ QString CurveListPanel::rowTooltip(const QString& catalog_key, const QString& tr
       lines
           << tr("<span style=\"font-weight:600\">Loader metadata:</span> %1").arg(metadata->plugin_id.toHtmlEscaped());
     }
-    lines << tr("Right-click for Infoâ€¦");
+    lines << tr("Right-click for Infoâ€?);
   }
   return lines.join(u"<br>"_s);
 }
@@ -860,6 +860,14 @@ void CurveListPanel::onTreeContextMenu(const QPoint& pos) {
   const bool source_dialog_available = single_file_backed && dialog_availability_resolver_ != nullptr &&
                                        dialog_availability_resolver_(dataset_ids.front());
   QPushButton* info_button = add_item(u":/resources/svg/diag_info.svg"_s, tr("Info"), false, dataset_ids.size() == 1);
+  QPushButton* parameters_button = nullptr;
+  if (const auto metadata = catalog_->datasetMetadata(dataset_ids.front())) {
+    const auto snapshot = QJsonDocument::fromJson(metadata->json.toUtf8()).object()
+                              .value("parameter_snapshot"_L1).toObject();
+    if (!snapshot.isEmpty()) {
+      parameters_button = add_item(u":/resources/svg/tune.svg"_s, tr("Parameters..."), false, true);
+    }
+  }
   QPushButton* merge_button = add_item(u":/resources/svg/merge.svg"_s, tr("Merge"), false, dataset_ids.size() >= 2);
   QPushButton* reload_button = add_item(u":/resources/svg/replay.svg"_s, tr("Reload"), false, single_file_backed);
   QPushButton* replace_button =
@@ -883,6 +891,9 @@ void CurveListPanel::onTreeContextMenu(const QPoint& pos) {
   };
   const DatasetId first = dataset_ids.front();
   on_click(info_button, [this, first]() { emit datasetInfoRequested(first); });
+  if (parameters_button != nullptr) {
+    on_click(parameters_button, [this, first]() { emit datasetInfoRequested(first); });
+  }
   on_click(merge_button, [this, dataset_ids]() { emit mergeDatasetsRequested(dataset_ids); });
   on_click(reload_button, [this, first]() { emit reloadDatasetRequested(first); });
   on_click(replace_button, [this, first]() { emit replaceDatasetRequested(first); });

@@ -7,6 +7,9 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QComboBox>
+#include <QLineEdit>
+#include <QTableWidget>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 
@@ -46,6 +49,30 @@ QTreeWidgetItem* topLevelNamed(const QTreeWidget* tree, const QString& name) {
     }
   }
   return nullptr;
+}
+
+TEST(DatasetInfoDialog, SwitchesParameterSnapshotsForSameNamedFiles) {
+  DatasetInfoDialog dialog(u"flight.bin"_s, u"/first/flight.bin"_s, nullptr, nullptr);
+  dialog.setParameterDatasets(
+      {{4, u"flight.bin"_s, u"/first/flight.bin"_s, uR"({"parameter_snapshot":{"FOO":[1.125,0,"m"],"OTHER":42}})"_s},
+       {7, u"flight.bin"_s, u"/second/flight.bin"_s, uR"({"parameter_snapshot":{"FOO":[5.5,2,"m"]}})"_s}},
+      7);
+  auto* picker = dialog.findChild<QComboBox*>(u"parameterDatasetPicker"_s);
+  auto* table = dialog.findChild<QTableWidget*>(u"datasetParameterTable"_s);
+  auto* filter = dialog.findChild<QLineEdit*>();
+  ASSERT_NE(picker, nullptr);
+  ASSERT_NE(table, nullptr);
+  ASSERT_NE(filter, nullptr);
+  EXPECT_EQ(picker->currentIndex(), 1);
+  ASSERT_EQ(table->rowCount(), 1);
+  EXPECT_EQ(table->item(0, 1)->text(), u"5.5"_s);
+  picker->setCurrentIndex(0);
+  EXPECT_EQ(table->rowCount(), 2);
+  filter->setText(u"FOO"_s);
+  ASSERT_EQ(table->rowCount(), 1);
+  EXPECT_EQ(table->item(0, 1)->text(), u"1.125"_s);
+  EXPECT_EQ(table->item(0, 2)->text(), u"0"_s);
+  EXPECT_EQ(table->item(0, 3)->text(), u"m"_s);
 }
 
 TEST(DatasetInfoDialog, RendersProvenanceAsGenericTree) {

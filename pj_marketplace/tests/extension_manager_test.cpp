@@ -127,6 +127,10 @@ class LocalHttpServer {
     body_ = body;
   }
 
+  QByteArray body() const {
+    return body_;
+  }
+
  private:
   QTcpServer server_;
   QByteArray body_;
@@ -2952,6 +2956,35 @@ TEST_F(ExtensionManagerEnableDisableTest, InstallResetsDisabledState) {
   EXPECT_TRUE(mgr_->isEnabled("mock-data-source"));
   EXPECT_FALSE(ExtensionManager::disabledExtensionIds().contains("mock-data-source"))
       << "install must remove the id from the persisted disabled set";
+}
+
+TEST_F(ExtensionManagerEnableDisableTest, ReinstallCancelsPendingUninstallAndClearsDisabledState) {
+  ASSERT_FALSE(installVictim().isEmpty());
+  mgr_->setEnabled("mock-data-source", false);
+  QSignalSpy uninstall_spy(mgr_, &ExtensionManager::uninstallPendingRestart);
+  mgr_->uninstall("mock-data-source");
+  ASSERT_TRUE(waitForSignal(uninstall_spy));
+  ASSERT_TRUE(mgr_->hasPendingUninstall("mock-data-source"));
+
+  server_.setBody(dummyPluginZip("mock-data-source", "1.0.0"));
+  QTemporaryDir archive_dir;
+  ASSERT_TRUE(archive_dir.isValid());
+  const QString zip = writeZipFile(archive_dir, server_.body());
+  ASSERT_FALSE(zip.isEmpty());
+  QSignalSpy finished(mgr_, &ExtensionManager::installFinished);
+  QSignalSpy pending(mgr_, &ExtensionManager::installPendingRestart);
+  QSignalSpy unchanged(mgr_, &ExtensionManager::installUnchanged);
+  mgr_->installFromLocalZip(zip);
+  QDeadlineTimer deadline(5000);
+  while (finished.isEmpty() && pending.isEmpty() && unchanged.isEmpty() && !deadline.hasExpired()) {
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+  }
+  ASSERT_TRUE(!finished.isEmpty() || !pending.isEmpty() || !unchanged.isEmpty());
+  EXPECT_TRUE(mgr_->isEnabled("mock-data-source"));
+  EXPECT_FALSE(ExtensionManager::disabledExtensionIds().contains("mock-data-source"));
+  EXPECT_FALSE(mgr_->hasPendingUninstall("mock-data-source"));
+  EXPECT_EQ(pending.count(), 0);
+  EXPECT_EQ(unchanged.count(), 1);
 }
 
 // The disabled entry outlives the removal as a TOMBSTONE. Staging sets it because

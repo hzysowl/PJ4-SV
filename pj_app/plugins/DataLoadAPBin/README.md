@@ -86,5 +86,10 @@ Mode regions use a low-opacity tint so curves remain readable.
 
 ```powershell
 .\test.bat -R DataLoadAPBinParserTest
-.\run.bat --validate-plugins build\pj4_plugins\RelWithDebInfo --expect-plugin data_load_apbin=1.2.0
+.\run.bat --validate-plugins build\pj4_plugins\RelWithDebInfo --expect-plugin data_load_apbin=1.3.0
 ```
+
+After import, right-click a dataset in **Datasets** and choose **Parameters…**.
+The file selector shows each loaded dataset's own logged values. Search filters
+the table, while export writes the selected dataset's snapshot. The source
+dialog is still available for import and alignment options.
