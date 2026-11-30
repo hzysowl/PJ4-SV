@@ -15,6 +15,8 @@
 #include <map>
 #include <optional>
 #include <pj_base/sdk/data_source_patterns.hpp>
+#include <pj_base/builtin/plot_markers_codec.hpp>
+#include <pj_base/builtin/plot_markers.hpp>
 #include <string_view>
 #include <vector>
 
@@ -26,6 +28,74 @@ namespace {
 constexpr char kMagic[] = "SLog\x02\x13\x36\x02";
 constexpr qsizetype kMaxFields = 4096;
 using Fields = std::vector<PJ::sdk::NamedFieldValue>;
+using Markers = PJ::sdk::PlotMarkers;
+
+PJ::Timestamp toTimestamp(double seconds) {
+  const long double ns = static_cast<long double>(seconds) * 1'000'000'000.0L;
+  if (ns >= static_cast<long double>(std::numeric_limits<PJ::Timestamp>::max())) {
+    return std::numeric_limits<PJ::Timestamp>::max();
+  }
+  if (ns <= static_cast<long double>(std::numeric_limits<PJ::Timestamp>::min())) {
+    return std::numeric_limits<PJ::Timestamp>::min();
+  }
+  return static_cast<PJ::Timestamp>(std::llround(ns));
+}
+
+PJ::sdk::ColorRGBA markerColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
+  return {r, g, b, a};
+}
+
+std::string navStateName(int state) {
+  switch (state) {
+    case 0: return "MANUAL";
+    case 1: return "ALTCTL";
+    case 2: return "POSCTL";
+    case 3: return "AUTO_MISSION";
+    case 4: return "AUTO_LOITER";
+    case 5: return "AUTO_RTL";
+    case 6: return "AUTO_LAND";
+    case 8: return "AUTO_FOLLOW_TARGET";
+    case 9: return "AUTO_PRECLAND";
+    case 10: return "ORBIT";
+    case 11: return "AUTO_VTOL_TAKEOFF";
+    case 12: return "OFFBOARD";
+    case 13: return "STAB";
+    case 14: return "RATTITUDE";
+    case 15: return "AUTO_TAKEOFF";
+    case 17: return "ACRO";
+    case 18: return "DESCEND";
+    case 19: return "TERMINATION";
+    default: return "NAV_STATE_" + std::to_string(state);
+  }
+}
+
+PJ::sdk::ColorRGBA navStateColor(int state) {
+  switch (state) {
+    case 3: case 4: case 5: case 6: case 9: case 11: case 15:
+      return markerColor(59, 130, 246, 48);
+    case 12:
+      return markerColor(20, 184, 166, 48);
+    case 19:
+      return markerColor(220, 38, 38, 56);
+    case 0: case 1: case 2: case 13: case 14: case 17:
+      return markerColor(34, 197, 94, 42);
+    default:
+      return markerColor(148, 163, 184, 40);
+  }
+}
+
+void appendEventMarker(
+    Markers& markers, PJ::Timestamp time, std::string label, std::string description, std::string category,
+    PJ::sdk::MarkerSeverity severity = PJ::sdk::MarkerSeverity::kInfo) {
+  PJ::sdk::PlotMarker marker;
+  marker.kind = PJ::sdk::MarkerKind::kEvent;
+  marker.t_start = time;
+  marker.label = std::move(label);
+  marker.description = std::move(description);
+  marker.category = std::move(category);
+  marker.severity = severity;
+  markers.markers.push_back(std::move(marker));
+}
 
 struct Field {
   QByteArray type;
@@ -228,8 +298,12 @@ class SlgSource final : public PJ::FileSourceBase {
     QJsonObject information;
     QJsonObject parameters;
     QJsonObject changed_parameters;
+    Markers markers;
+    std::map<std::pair<std::string, unsigned>, std::pair<int, double>> active_modes;
+    std::map<std::string, double> previous_states;
     qsizetype rows = 0, skipped = 0, messages = 0, changes = 0, records = 0;
     std::optional<PJ::Timestamp> first;
+    double last_data_seconds = 0.0;
     while (!file.atEnd()) {
       if ((records++ % 512 == 0) && (runtimeHost().isStopRequested() ||
                                      (progress && !runtimeHost().progressUpdate(static_cast<uint64_t>(file.pos()))))) {
@@ -322,13 +396,98 @@ class SlgSource final : public PJ::FileSourceBase {
           }
           Fields values;
           values.reserve(layout->columns.size());
+          std::map<std::string, double> numeric_values;
           for (const Column& column : layout->columns) {
-            values.push_back({.name = column.name, .value = number(column.type, bytes + 2 + column.offset)});
+            const double value = number(column.type, bytes + 2 + column.offset);
+            values.push_back({.name = column.name, .value = value});
+            numeric_values.emplace(column.name, value);
           }
           if (auto added = writeHost().appendRecord(*topic, *time, values); !added) {
             return PJ::unexpected(added.error());
           }
           first = first ? std::min(*first, *time) : *time;
+          const double seconds = static_cast<double>(*time) / 1'000'000'000.0;
+          last_data_seconds = std::max(last_data_seconds, seconds);
+
+          const auto valueOf = [&numeric_values](std::string_view name) -> std::optional<double> {
+            const auto found = numeric_values.find(std::string(name));
+            return found == numeric_values.end() ? std::nullopt : std::optional<double>(found->second);
+          };
+          if (sub.name == "vehicle_status") {
+            if (const auto nav = valueOf("nav_state"); nav && std::isfinite(*nav)) {
+              const int state = static_cast<int>(std::llround(*nav));
+              const auto key = std::make_pair(sub.name.toStdString(), sub.instance);
+              const auto old = active_modes.find(key);
+              if (old == active_modes.end()) {
+                active_modes.emplace(key, std::make_pair(state, seconds));
+                appendEventMarker(markers, *time, navStateName(state), "Flight mode entered: " + navStateName(state),
+                                  "slg_mode");
+              } else if (old->second.first != state) {
+                PJ::sdk::PlotMarker region;
+                region.kind = PJ::sdk::MarkerKind::kRegion;
+                region.t_start = toTimestamp(old->second.second);
+                region.t_end = *time;
+                region.label = navStateName(old->second.first);
+                region.description = "PX4 navigation state " + std::to_string(old->second.first);
+                region.category = "slg_mode";
+                region.color = navStateColor(old->second.first);
+                markers.markers.push_back(std::move(region));
+                old->second = std::make_pair(state, seconds);
+                appendEventMarker(markers, *time, navStateName(state), "Flight mode entered: " + navStateName(state),
+                                  "slg_mode");
+              }
+            }
+          }
+
+          const std::string topic_name = sub.name.toStdString();
+          const std::vector<std::string_view> watched_fields =
+              topic_name == "vehicle_status"
+                  ? std::vector<std::string_view>{"arming_state", "failsafe", "rc_signal_lost", "data_link_lost",
+                                                  "engine_failure", "in_transition_mode", "flight_terminated"}
+              : topic_name == "actuator_armed"
+                  ? std::vector<std::string_view>{"armed", "lockdown", "force_failsafe"}
+              : topic_name == "vehicle_land_detected"
+                  ? std::vector<std::string_view>{"landed", "ground_contact", "maybe_landed", "freefall"}
+                  : std::vector<std::string_view>{};
+          for (const std::string_view field_name : watched_fields) {
+            const auto current = valueOf(field_name);
+            if (!current || !std::isfinite(*current)) {
+              continue;
+            }
+            const std::string state_key = topic_name + "/#" + std::to_string(sub.instance) + "/" +
+                                          std::string(field_name);
+            const auto prior = previous_states.find(state_key);
+            if (prior != previous_states.end() && prior->second != *current) {
+              const bool active = *current != 0.0;
+              std::string label(field_name);
+              label += active ? " active" : " cleared";
+              const auto severity = active &&
+                                            (field_name == "failsafe" || field_name == "engine_failure" ||
+                                             field_name == "flight_terminated" || field_name == "lockdown" ||
+                                             field_name == "force_failsafe" || field_name == "freefall")
+                                        ? PJ::sdk::MarkerSeverity::kWarning
+                                        : PJ::sdk::MarkerSeverity::kInfo;
+              appendEventMarker(markers, *time, label, topic_name + "." + std::string(field_name) + " = " +
+                                                         std::to_string(static_cast<int>(*current)),
+                                "slg_state", severity);
+            }
+            previous_states.insert_or_assign(state_key, *current);
+          }
+
+          if (sub.name == "event") {
+            const int event_id = static_cast<int>(std::llround(valueOf("id").value_or(-1.0)));
+            const int sequence = static_cast<int>(std::llround(valueOf("event_sequence").value_or(-1.0)));
+            const int level = static_cast<int>(std::llround(valueOf("log_levels").value_or(0.0)));
+            const PJ::sdk::MarkerSeverity severity =
+                level >= 4 ? PJ::sdk::MarkerSeverity::kCritical
+                : level == 3 ? PJ::sdk::MarkerSeverity::kError
+                : level == 2 ? PJ::sdk::MarkerSeverity::kWarning
+                             : PJ::sdk::MarkerSeverity::kInfo;
+            appendEventMarker(markers, *time, "PX4 event " + std::to_string(event_id),
+                              "event id=" + std::to_string(event_id) + ", sequence=" + std::to_string(sequence) +
+                                  ", log_levels=" + std::to_string(level),
+                              "slg_event", severity);
+          }
           ++rows;
           break;
         }
@@ -396,6 +555,15 @@ class SlgSource final : public PJ::FileSourceBase {
           if (auto added = writeHost().appendRecord(*topic, *time, fields); !added) {
             return PJ::unexpected(added.error());
           }
+          const char log_level = bytes[0];
+          const std::string label = textValue(QByteArrayView(payload).sliced(9)).toStdString();
+          const int level_code = log_level >= '0' && log_level <= '7' ? log_level - '0' : 6;
+          const PJ::sdk::MarkerSeverity severity =
+              level_code <= 2 ? PJ::sdk::MarkerSeverity::kCritical
+              : level_code == 3 ? PJ::sdk::MarkerSeverity::kError
+              : level_code == 4 ? PJ::sdk::MarkerSeverity::kWarning
+                           : PJ::sdk::MarkerSeverity::kInfo;
+          appendEventMarker(markers, *time, label.substr(0, 96), label, "slg_log", severity);
           ++messages;
           break;
         }
@@ -423,8 +591,77 @@ class SlgSource final : public PJ::FileSourceBase {
         return PJ::unexpected(added.error());
       }
     }
+    for (const auto& [key, active] : active_modes) {
+      static_cast<void>(key);
+      double end_seconds = std::max(active.second, last_data_seconds);
+      if (end_seconds <= active.second) {
+        end_seconds = active.second + 1e-6;
+      }
+      PJ::sdk::PlotMarker region;
+      region.kind = PJ::sdk::MarkerKind::kRegion;
+      region.t_start = toTimestamp(active.second);
+      region.t_end = toTimestamp(end_seconds);
+      region.label = navStateName(active.first);
+      region.description = "PX4 navigation state " + std::to_string(active.first);
+      region.category = "slg_mode";
+      region.color = navStateColor(active.first);
+      markers.markers.push_back(std::move(region));
+    }
+    if (!markers.empty()) {
+      auto timeline = writeHost().ensureTopic("SLG/Events/Timeline");
+      if (!timeline) {
+        return PJ::unexpected(timeline.error());
+      }
+      for (const PJ::sdk::PlotMarker& marker : markers.markers) {
+        const std::string kind = marker.kind == PJ::sdk::MarkerKind::kRegion ? "mode_region" : "event";
+        const std::string category = marker.category;
+        const std::string label = marker.label;
+        const std::string description = marker.description;
+        const PJ::Timestamp end_time = marker.kind == PJ::sdk::MarkerKind::kRegion ? marker.t_end : marker.t_start;
+        const double end_seconds = static_cast<double>(end_time) / 1'000'000'000.0;
+        const double severity = static_cast<double>(marker.severity);
+        const Fields fields{
+            {.name = "kind", .value = std::string_view(kind)},
+            {.name = "category", .value = std::string_view(category)},
+            {.name = "label", .value = std::string_view(label)},
+            {.name = "description", .value = std::string_view(description)},
+            {.name = "end_time_s", .value = end_seconds},
+            {.name = "severity", .value = severity},
+        };
+        if (const auto added = writeHost().appendRecord(*timeline, marker.t_start, fields); !added) {
+          return PJ::unexpected(added.error());
+        }
+      }
+    }
+    if (!markers.empty()) {
+      if (const auto* object_host = objectWriteHost(); object_host != nullptr) {
+        const std::string metadata =
+            QJsonDocument(QJsonObject{{"builtin_object_type", "kPlotMarkers"},
+                                      {"pj_derived", "markers"},
+                                      {"pj_marker_scope", "dataset"},
+                                      {"source_format", "svehicle_slog"}})
+                .toJson(QJsonDocument::Compact)
+                .toStdString();
+        const std::string object_topic_name = PJ::sdk::markerObjectTopicName(PJ::sdk::kGlobalMarkerTopic);
+        const auto object_topic = object_host->registerTopic(object_topic_name, metadata);
+        if (object_topic) {
+          const std::vector<uint8_t> payload = PJ::serializePlotMarkers(markers);
+          if (const auto saved = object_host->pushOwned(*object_topic, PJ::Timestamp{0}, payload); !saved) {
+            runtimeHost().reportMessage(PJ::DataSourceMessageLevel::kWarning,
+                                        "Could not publish SLog plot markers: " + saved.error());
+          }
+        } else {
+          runtimeHost().reportMessage(PJ::DataSourceMessageLevel::kWarning,
+                                      "Could not register SLog plot markers: " + object_topic.error());
+        }
+      } else {
+        runtimeHost().reportMessage(PJ::DataSourceMessageLevel::kWarning,
+                                    "PJ4 host did not expose object writes; SLog mode/event overlays are unavailable");
+      }
+    }
     const QJsonObject metadata{{"format", "svehicle_slog"},        {"telemetry_records", rows},
                                {"skipped_data_records", skipped},  {"timed_messages", messages},
+                               {"plot_markers", static_cast<qint64>(markers.markers.size())},
                                {"parameter_changes", changes},     {"info", information},
                                {"parameter_snapshot", parameters}, {"changed_parameter_values", changed_parameters}};
     if (auto saved =

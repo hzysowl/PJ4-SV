@@ -24,3 +24,5 @@ The probe tests a synthetic nested array, two instances, a parameter and a
 timed text channel, and rejects a truncated file. Pass `--sample` with CD35
 `log_28_2026-11-6-14-21-51.slg` to check the 319 barometer samples against the
 legacy parser. Pass `--evidence` to retain the requests and replies.
+
+The native plot overlay shades `vehicle_status.nav_state` intervals by PX4 flight mode and places timed `L` log messages, `event` records, and key arming/failsafe/landing state changes on the time axis. These markers share the SLG microsecond clock with the curves. `SLG/Events/Timeline` also exposes marker time, category, label, description, severity and end time as regular fields for inspection and export.

@@ -22,13 +22,17 @@ def fixture():
         b"SLog\x02\x13\x36\x02" + bytes(8),
         record("F", b"nested:float[2] sample;uint8_t[4] _padding0;"),
         record("F", b"telemetry:uint64_t timestamp;nested inner;int16_t reading;uint8_t[6] _padding0;"),
+        record("F", b"vehicle_status:uint64_t timestamp;uint8_t nav_state;uint8_t arming_state;bool failsafe;"),
         record("P", b"\x0cint32_t GAIN" + struct.pack("<i", 14)),
         record("Q", b"\x01\x0cint32_t GAIN" + struct.pack("<i", 19)),
         record("A", struct.pack("<BH", 0, 257) + b"telemetry"),
         record("A", struct.pack("<BH", 1, 258) + b"telemetry"),
+        record("A", struct.pack("<BH", 0, 259) + b"vehicle_status"),
         record("D", struct.pack("<HQff4xh", 257, 1_000_000, 8, 9, -123)),
         record("D", struct.pack("<HQff4xh", 257, 1_100_000, 10, 11, 321)),
         record("D", struct.pack("<HQffh", 258, 1_050_000, 12, 13, 444)),
+        record("D", struct.pack("<HQBBB", 259, 1_000_000, 0, 1, 0)),
+        record("D", struct.pack("<HQBBB", 259, 1_200_000, 12, 2, 0)),
         record("L", b"4" + struct.pack("<Q", 1_075_000) + b"test event"),
     ))
 
@@ -92,6 +96,10 @@ def main():
             assert read(prefix + "Parameters/GAIN")["stats"]["min"] == 14
             assert any(field["field"] == "message" for field in tool(
                 "describe_topic", {"topic": prefix + "Events/Log"})["fields"])
+            timeline = tool("describe_topic", {"topic": prefix + "Events/Timeline"})
+            assert any(field["field"] == "label" for field in timeline["fields"]), timeline
+            assert read(prefix + "Events/Timeline/severity")["stats"]["count"] >= 5
+            assert read(prefix + "vehicle_status/nav_state")["stats"]["count"] == 2
         if args.sample:
             assert load(args.sample)["loaded"]
             path = args.sample.name + ":SLG/vehicle_air_data/baro_alt_meter"
