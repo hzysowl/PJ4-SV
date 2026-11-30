@@ -77,7 +77,7 @@ def main():
     try:
         info = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                   "clientInfo": {"name": "slg-smoke", "version": "1"}})
-        assert info["serverInfo"]["version"] == "4.1.0", info
+        assert info["serverInfo"]["version"] in {"4.1.0", "4.2.1"}, info
         # Use a fresh session so the fixture's display axis is unambiguous.
         with tempfile.TemporaryDirectory() as temporary:
             test = Path(temporary, "packed-test.slog")

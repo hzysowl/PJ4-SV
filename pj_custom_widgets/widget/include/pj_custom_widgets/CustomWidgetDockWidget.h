@@ -25,6 +25,7 @@
 #include "pj_datastore/reader.hpp"
 #include "pj_plugins/host/widget_handle.hpp"
 #include "pj_runtime/IDataWidget.h"
+#include "pj_runtime/PlaybackControlHost.h"
 #include "pj_runtime/WidgetRuntimeHost.h"
 
 class QVBoxLayout;
@@ -60,6 +61,8 @@ class CustomWidgetDockWidget : public QWidget, public IDataWidget {
   /// Where the dock records that it runs plugin code: added before the first call into a plugin
   /// instance, removed once that instance is destroyed. Null (the default) records nothing.
   void setActiveWidgetsMarker(std::shared_ptr<ActiveWidgetsMarker> marker);
+  void setPlaybackTimeMappers(
+      PlaybackControlHost::TimeMapper mapper, PlaybackControlHost::SourceTimeMapper source_mapper);
 
   /// Creates the widget `type` of plugin `plugin_id` and mounts it. Returns false when it cannot
   /// (library not installed, no such type, Qt build mismatch, creation failed or threw): the dock then
@@ -258,11 +261,15 @@ class CustomWidgetDockWidget : public QWidget, public IDataWidget {
   QDomDocument preserved_;  ///< verbatim element of a widget that could not be created
 
   WidgetBindings bindings_;
+  ObjectPayloadEncoder object_encoder_;
+  PlaybackControlHost::TimeMapper time_mapper_;
+  PlaybackControlHost::SourceTimeMapper source_time_mapper_;
 
   // Destruction runs bottom-up: the handle (and with it the plugin's widget) first, then the
   // registry the plugin may still hold, then the host service it points to, then the reader.
   DataReader reader_;
   std::unique_ptr<WidgetRuntimeHost> host_;
+  std::unique_ptr<PlaybackControlHost> playback_host_;
   std::unique_ptr<ServiceRegistryBuilder> registry_;
   // mutable: saving the layout asks the plugin for its state (save_config), a non-const call.
   mutable std::optional<WidgetHandle> handle_;

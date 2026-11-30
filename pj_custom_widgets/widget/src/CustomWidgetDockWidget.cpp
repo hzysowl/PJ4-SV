@@ -342,6 +342,12 @@ void CustomWidgetDockWidget::setActiveWidgetsMarker(std::shared_ptr<ActiveWidget
   marker_ = std::move(marker);
 }
 
+void CustomWidgetDockWidget::setPlaybackTimeMappers(
+    PlaybackControlHost::TimeMapper mapper, PlaybackControlHost::SourceTimeMapper source_mapper) {
+  time_mapper_ = std::move(mapper);
+  source_time_mapper_ = std::move(source_mapper);
+}
+
 void CustomWidgetDockWidget::setPj4SourceLoadCallbacks(
     SourceLoadStarter starter, SourceLoadStatusProvider status) {
   pj4_source_load_starter_ = std::move(starter);
@@ -737,6 +743,7 @@ void CustomWidgetDockWidget::releasePlugin() {
     plugin_widget_->setParent(nullptr);
   }
   handle_.reset();  // destroy(): the plugin deletes its widget here
+  playback_host_.reset();
   plugin_widget_.clear();
   if (marker_ != nullptr) {
     marker_->remove(this);
@@ -861,10 +868,17 @@ bool CustomWidgetDockWidget::bindWidget(const QString& plugin_id, const QString&
                     toDiagnosticLevel(level),
                     QString::fromUtf8(message.data(), static_cast<qsizetype>(message.size())));
               },
-      });
+      },
+      canonicalObjectEncoder(*session_));
   registry_ = std::make_unique<ServiceRegistryBuilder>();
   if (const Status status = host_->registerServices(*registry_); !status) {
     return fail(QString::fromStdString(status.error()));
+  }
+  if (playback_ != nullptr) {
+    playback_host_ = std::make_unique<PlaybackControlHost>(*playback_, time_mapper_, source_time_mapper_);
+    if (const Status status = playback_host_->registerServices(*registry_); !status) {
+      return fail(QString::fromStdString(status.error()));
+    }
   }
   Status bound = okStatus();
   if (!callOrDisable([&]() { bound = handle_->bind(registry_->view()); })) {
@@ -1205,7 +1219,7 @@ void CustomWidgetDockWidget::pushValues(double time, bool force) {
   values_.clear();
   for (std::size_t i = 0; i < wires.size(); ++i) {
     if (targets_[i]) {
-      fetchObjectPayload(objects, *targets_[i], samples_[i]);
+      fetchObjectPayload(objects, *targets_[i], {}, samples_[i]);
     }
     values_.push_back(makeWidgetValue(
         static_cast<std::uint32_t>(wires[i].input_index), wires[i].slot, targets_[i] ? *targets_[i] : kNoTarget,
