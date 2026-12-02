@@ -383,6 +383,9 @@ Started from a terminal it attaches to that terminal for its output (`--help`,
 the self-tests, Qt's log), but an interactive cmd or PowerShell prompt does not
 wait for it, so the prompt comes back at once and `%ERRORLEVEL%` / `$LASTEXITCODE`
 is not its exit code. `run.bat`, Git Bash, a batch file and `start /wait` do wait.
+When `build\pj4_plugins\Release` exists, `run.bat` automatically passes it as
+`--plugin-dir`, so in-tree plugin builds are used instead of previously
+installed copies. An explicit `--plugin-dir` argument takes precedence.
 
 Install:
 

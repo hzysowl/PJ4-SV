@@ -11,16 +11,27 @@ Set-StrictMode -Version 2.0
 # Ninja Multi-Config puts each configuration's binaries in a subdirectory of
 # the target's directory, as in CI's tree.
 $Bin = Join-Path $PjBuildDir "pj_app\$PjConfig\plotjuggler4.exe"
+$DevPluginDir = Join-Path $PjBuildDir "pj4_plugins\$PjConfig"
 
 # run.sh consumes --apitrace/--heaptrack itself and launches normally when the
 # tool is missing; neither tool exists on Windows, so that is the only path.
 $appArgs = @()
+$hasPluginDirArg = $false
 foreach ($a in $args) {
   if ($a -eq '--apitrace' -or $a -eq '--heaptrack') {
     Write-Err "run.bat: $a is not available on Windows; launching normally."
+  } elseif ($a -eq '--plugin-dir' -or $a.StartsWith('--plugin-dir=')) {
+    $hasPluginDirArg = $true
+    $appArgs += [string]$a
   } else {
     $appArgs += [string]$a
   }
+}
+
+# Prefer plugins built from this checkout over previously installed copies.
+# An explicit --plugin-dir always wins.
+if (-not $hasPluginDirArg -and (Test-Path -LiteralPath $DevPluginDir)) {
+  $appArgs = @('--plugin-dir', $DevPluginDir) + $appArgs
 }
 
 if (-not (Test-Path -LiteralPath $Bin)) {
