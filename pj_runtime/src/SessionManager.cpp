@@ -532,13 +532,16 @@ Status SessionManager::validateDatasetMetadata(const QString& json) {
 Status SessionManager::setDatasetMetadata(DatasetId dataset_id, const QString& json, QString plugin_id) {
   const QString trimmed = json.trimmed();
   if (trimmed.isEmpty() || trimmed == u"{}"_s) {
-    dataset_metadata_.erase(dataset_id);
+    if (dataset_metadata_.erase(dataset_id) != 0) {
+      emit datasetMetadataChanged(dataset_id);
+    }
     return PJ::okStatus();
   }
   if (auto status = validateDatasetMetadata(json); !status) {
     return status;
   }
   dataset_metadata_.insert_or_assign(dataset_id, DatasetMetadata{std::move(plugin_id), json});
+  emit datasetMetadataChanged(dataset_id);
   return PJ::okStatus();
 }
 
@@ -548,7 +551,9 @@ const DatasetMetadata* SessionManager::datasetMetadata(DatasetId dataset_id) con
 }
 
 void SessionManager::clearDatasetMetadata(DatasetId dataset_id) {
-  dataset_metadata_.erase(dataset_id);
+  if (dataset_metadata_.erase(dataset_id) != 0) {
+    emit datasetMetadataChanged(dataset_id);
+  }
 }
 
 void SessionManager::pinDatasetResource(DatasetId dataset_id, std::shared_ptr<void> resource) {
@@ -1749,6 +1754,7 @@ void SessionManager::evictDatasetObjects(DatasetId dataset_id) {
 }
 
 bool SessionManager::removeDataset(DatasetId dataset_id, bool remove_dependent_processors) {
+  marker_label_visibility_.erase(dataset_id);
   bool removed_processors = false;
   if (remove_dependent_processors) {
     // Before the erase: an eager node must not outlive its input storage.

@@ -35,6 +35,7 @@ class CurveListPanel;
 namespace PJ {
 
 class CatalogModel;
+class SessionManager;
 struct CatalogItem;
 class CurveTreeView;
 class TopicDemandController;
@@ -49,6 +50,7 @@ class CurveListPanel : public QWidget {
   ~CurveListPanel() override;
 
   void setCatalog(CatalogModel* catalog);
+  void setSessionManager(SessionManager* session);
 
   /// The plugin id of the Custom Topics editor (the toolbox whose manifest declares
   /// `custom_topics_editor`): the one owner whose rows the edit (pencil) and delete
@@ -80,6 +82,9 @@ class CurveListPanel : public QWidget {
   using DisplayTimeResolver = std::function<std::optional<double>(DatasetId, Timestamp raw_ns)>;
   void setDisplayTimeResolver(DisplayTimeResolver resolver) {
     display_time_resolver_ = std::move(resolver);
+  }
+  void setEventSeekHandler(std::function<void(double)> handler) {
+    event_seek_handler_ = std::move(handler);
   }
 
   /// One Custom Topics row, as the caller derives it from the recipes.
@@ -201,6 +206,7 @@ class CurveListPanel : public QWidget {
   void onTrashClicked();
   // The dataset menu on a dataset node, the topic menu on any other row; emits intents, MainWindow acts.
   void onTreeContextMenu(const QPoint& pos);
+  void showMarkerEventList(DatasetId dataset_id);
 
  private:
   // With at most one row selected across both trees, on a per-topic-pause-capable dataset: the force-streaming
@@ -243,6 +249,7 @@ class CurveListPanel : public QWidget {
 
   Ui::CurveListPanel* ui_;
   CatalogModel* catalog_ = nullptr;
+  SessionManager* session_ = nullptr;
   TopicDemandTracker* tracker_ = nullptr;
   QPointer<TopicDemandController> controller_;
   std::function<const QWidget*()> displayed_scope_;
@@ -256,6 +263,7 @@ class CurveListPanel : public QWidget {
   QString editor_plugin_id_;          ///< see setEditorPluginId
   bool editor_views_others_ = false;  ///< see setEditorViewsOthers
   DisplayTimeResolver display_time_resolver_;
+  std::function<void(double)> event_seek_handler_;
   struct CustomObjectRow {
     QString tree_path;
     DatasetId dataset_id = 0;

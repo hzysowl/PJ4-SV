@@ -59,6 +59,20 @@ void drawPill(
   painter->restore();
 }
 
+void drawEventPill(
+    QPainter* painter, const QPointF& topLeft, const QString& text, const QColor& accent, const QColor& background,
+    const QColor& text_color, const QFontMetrics& fm) {
+  const QRectF box(topLeft, pillSize(fm, text));
+  painter->save();
+  painter->setRenderHint(QPainter::Antialiasing, true);
+  painter->setPen(QPen(accent, 1.0));
+  painter->setBrush(background);
+  painter->drawRoundedRect(box, kPillRadius, kPillRadius);
+  painter->setPen(text_color);
+  painter->drawText(box, Qt::AlignCenter, text);
+  painter->restore();
+}
+
 // Nudge a pill's top-left so the whole box stays inside `bounds`.
 QPointF clampPill(QPointF topLeft, const QSizeF& size, const QRectF& bounds) {
   const double maxX = std::max(bounds.left(), bounds.right() - size.width());
@@ -166,8 +180,14 @@ void paintMarker(
         if (x < canvasRect.left() || x > canvasRect.right()) {
           break;
         }
-        painter->setPen(QPen(color, 1.5));
-        painter->drawLine(QPointF(x, canvasRect.top()), QPointF(x, canvasRect.top() + 9.0));
+        QColor line_color = color;
+        if (m.full_height_line) {
+          line_color.setAlpha(190);
+        }
+        painter->setPen(QPen(line_color, m.full_height_line ? 1.0 : 1.5));
+        painter->drawLine(
+            QPointF(x, canvasRect.top()),
+            QPointF(x, m.full_height_line ? canvasRect.bottom() : canvasRect.top() + 9.0));
         if (!m.label.empty()) {
           const QString text = QString::fromUtf8(m.label.data(), static_cast<qsizetype>(m.label.size()));
           const QSizeF sz = pillSize(fm, text);
@@ -177,9 +197,15 @@ void paintMarker(
           }
           const double top = canvasRect.top() + 4.0 + std::max(0, m.label_lane) * (sz.height() + 3.0);
           const QPointF tl = clampPill(QPointF(left, top), sz, canvasRect);
-          QColor label_color = color;
-          label_color.setAlpha(205);
-          drawPill(painter, tl, text, label_color, fm);
+          if (m.label_background.isValid()) {
+            drawEventPill(
+                painter, tl, text, color, m.label_background,
+                m.label_text_color.isValid() ? m.label_text_color : QColor(Qt::white), fm);
+          } else {
+            QColor label_color = color;
+            label_color.setAlpha(205);
+            drawPill(painter, tl, text, label_color, fm);
+          }
         }
       }
       break;

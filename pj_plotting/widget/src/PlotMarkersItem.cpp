@@ -117,6 +117,8 @@ void PlotMarkersItem::drawMarkerSets(
   ObjectStore& store = session_->objectStore();
   const std::vector<MarkerTarget> targets = targets_provider_();
   const QFontMetrics fm(painter->font());  // constant for the whole paint; built once
+  const int max_label_lanes = std::clamp(static_cast<int>((canvasRect.height() * 0.30) / (fm.height() + 12.0)), 1, 8);
+  std::vector<std::vector<std::pair<double, double>>> label_intervals(static_cast<std::size_t>(max_label_lanes));
   // A display-frame family carries no dataset alignment: only the global origin.
   const DisplayOffset display_frame_offset{Duration{session_->globalTimeReference()}};
   std::set<std::uint32_t> drawn;  // topic ids already painted this pass
@@ -137,15 +139,16 @@ void PlotMarkersItem::drawMarkerSets(
         continue;
       }
       drawTopic(
-          painter, xMap, yMap, canvasRect, fm, store, topic.id,
-          topic.display_frame ? display_frame_offset : dataset_offset);
+          painter, xMap, yMap, canvasRect, fm, store, topic.id, target.dataset,
+          topic.display_frame ? display_frame_offset : dataset_offset, label_intervals, max_label_lanes);
     }
   }
 }
 
 void PlotMarkersItem::drawTopic(
     QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap, const QRectF& canvasRect,
-    const QFontMetrics& fm, const ObjectStore& store, ObjectTopicId topic_id, DisplayOffset offset) const {
+    const QFontMetrics& fm, const ObjectStore& store, ObjectTopicId topic_id, DatasetId dataset, DisplayOffset offset,
+    std::vector<std::vector<std::pair<double, double>>>& label_intervals, int max_label_lanes) const {
   // Read the latest set regardless of playback position (sentinel timestamp).
   const std::optional<ResolvedObjectEntry> entry = store.latestAt(topic_id, std::numeric_limits<Timestamp>::max());
   if (!entry) {
@@ -168,21 +171,47 @@ void PlotMarkersItem::drawTopic(
   // (per paint, NOT baked into the decode cache — the shift can change while the
   // payload uid does not) so markers land on the merged clock like their curves.
   const Timestamp stamp_shift = entry->payload_stamp_shift;
-  std::vector<double> lane_right(3, -std::numeric_limits<double>::max());
+  const QWidget* canvas = plot() != nullptr ? plot()->canvas() : nullptr;
+  QColor label_background = canvas != nullptr ? canvas->palette().color(QPalette::Window) : QColor(32, 32, 32);
+  const QColor label_text = canvas != nullptr ? canvas->palette().color(QPalette::WindowText) : QColor(Qt::white);
+  label_background.setAlpha(228);
   for (const sdk::PlotMarker& m : slot.markers.markers) {
+    const auto event_key = std::ranges::find_if(
+        m.metadata, [](const sdk::MarkerProperty& property) { return property.key == "event_key"; });
+    if (event_key != m.metadata.end() && !session_->isMarkerLabelVisible(dataset, event_key->value)) {
+      continue;
+    }
     const double x0 = rawToDisplaySeconds(m.t_start + stamp_shift, offset).value;
     int label_lane = 0;
+    std::string_view drawn_label = m.label;
     if (m.kind == sdk::MarkerKind::kEvent && !m.has_value && !m.label.empty()) {
       const double x = xMap.transform(x0);
       const QString label = QString::fromUtf8(m.label.data(), static_cast<qsizetype>(m.label.size()));
-      const double right = x + fm.horizontalAdvance(label) + 16.0;
-      const auto available = std::ranges::find_if(lane_right, [x](double lane_end) { return x > lane_end + 6.0; });
-      if (available != lane_right.end()) {
-        label_lane = static_cast<int>(std::distance(lane_right.begin(), available));
-      } else {
-        label_lane = static_cast<int>(std::distance(lane_right.begin(), std::ranges::min_element(lane_right)));
+      const double width = fm.horizontalAdvance(label) + 12.0;
+      double left = x + 5.0;
+      if (left + width > canvasRect.right() - 4.0) {
+        left = x - width - 5.0;
       }
-      lane_right[static_cast<size_t>(label_lane)] = right;
+      const double min_left = canvasRect.left() + 4.0;
+      const double max_left = std::max(min_left, canvasRect.right() - width - 4.0);
+      left = std::clamp(left, min_left, max_left);
+      const double right = left + width;
+      bool placed = false;
+      for (int lane = 0; lane < max_label_lanes; ++lane) {
+        const bool overlaps =
+            std::ranges::any_of(label_intervals[static_cast<std::size_t>(lane)], [left, right](const auto& interval) {
+              return left < interval.second + 6.0 && right > interval.first - 6.0;
+            });
+        if (!overlaps) {
+          label_lane = lane;
+          label_intervals[static_cast<std::size_t>(lane)].emplace_back(left, right);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        drawn_label = {};
+      }
     }
     paintMarker(
         painter, xMap, yMap, canvasRect, fm,
@@ -194,8 +223,11 @@ void PlotMarkersItem::drawTopic(
             .y1 = m.value_high,
             .has_value = m.has_value,
             .color = markerSeverityColor(m.severity, m.color),
-            .label = m.label,
+            .label = drawn_label,
+            .label_background = m.kind == sdk::MarkerKind::kEvent && !m.has_value ? label_background : QColor{},
+            .label_text_color = m.kind == sdk::MarkerKind::kEvent && !m.has_value ? label_text : QColor{},
             .label_lane = label_lane,
+            .full_height_line = event_key != m.metadata.end(),
         });
   }
 }

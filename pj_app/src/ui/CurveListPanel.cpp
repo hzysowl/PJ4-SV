@@ -5,6 +5,8 @@
 
 #include <QAction>
 #include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDomDocument>
 #include <QDomElement>
 #include <QEvent>
@@ -19,6 +21,7 @@
 #include <QLocale>
 #include <QMargins>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPalette>
 #include <QPen>
@@ -28,21 +31,29 @@
 #include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QSplitter>
 #include <QTimer>
 #include <QToolButton>
+#include <QTreeWidget>
 #include <QTreeWidgetItem>
+#include <QVBoxLayout>
 #include <QWidgetAction>
 #include <algorithm>
 #include <array>
 #include <optional>
 
 #include "TopicDemandController.h"
+#include "pj_base/builtin/plot_markers.hpp"
+#include "pj_base/builtin/plot_markers_codec.hpp"
 #include "pj_base/sdk/metadata_document.hpp"
 #include "pj_runtime/CatalogModel.h"
 #include "pj_runtime/ExtensionCatalogService.h"
+#include "pj_runtime/MarkerTopics.h"
+#include "pj_runtime/SessionManager.h"
 #include "pj_runtime/TopicDemandTracker.h"
 #include "pj_widgets/CurveTreeView.h"
+#include "pj_widgets/HeaderResizePolicy.h"
 #include "pj_widgets/OwnedMenu.h"
 #include "pj_widgets/Search.h"
 #include "pj_widgets/SvgUtil.h"
@@ -206,6 +217,73 @@ CurveTreeView::CurvePath treePathFromCatalogItem(
   };
 }
 
+struct TopicInstance {
+  QString topic;
+  int instance = 0;
+};
+
+TopicInstance topicInstance(QString topic) {
+  const qsizetype marker = topic.lastIndexOf(u"/#"_s);
+  if (marker < 0) {
+    return {std::move(topic), 0};
+  }
+  bool ok = false;
+  const int instance = topic.sliced(marker + 2).toInt(&ok);
+  if (!ok || instance < 0) {
+    return {std::move(topic), 0};
+  }
+  topic.truncate(marker);
+  return {std::move(topic), instance};
+}
+
+struct CommonField {
+  QString group;
+  QString label;
+};
+
+struct CurveCatalogConfig {
+  QString topic_prefix;
+  QString common_group;
+  QString detail_group;
+  bool group_instances = false;
+  QHash<QString, CommonField> common_fields;
+};
+
+std::optional<CurveCatalogConfig> curveCatalogConfig(const CatalogModel& catalog, DatasetId dataset_id) {
+  const auto metadata = catalog.datasetMetadata(dataset_id);
+  if (!metadata) {
+    return std::nullopt;
+  }
+  const QJsonObject document = QJsonDocument::fromJson(metadata->json.toUtf8()).object();
+  const QJsonObject settings = document.value(u"curve_catalog"_s).toObject();
+  if (settings.isEmpty()) {
+    return std::nullopt;
+  }
+  CurveCatalogConfig config{
+      .topic_prefix = settings.value(u"topic_prefix"_s).toString(),
+      .common_group = settings.value(u"common_group"_s).toString(),
+      .detail_group = settings.value(u"detail_group"_s).toString(),
+      .group_instances = settings.value(u"group_instances"_s).toBool(),
+  };
+  const QJsonObject fields = settings.value(u"common_fields"_s).toObject();
+  for (auto it = fields.begin(); it != fields.end(); ++it) {
+    const QJsonObject value = it.value().toObject();
+    const QString group = value.value(u"group"_s).toString();
+    const QString label = value.value(u"label"_s).toString();
+    if (!group.isEmpty() && !label.isEmpty()) {
+      config.common_fields.insert(it.key(), CommonField{.group = group, .label = label});
+    }
+  }
+  if (config.common_group.isEmpty() || config.detail_group.isEmpty()) {
+    return std::nullopt;
+  }
+  return config;
+}
+
+QString catalogGroupPath(const QString& group, const QString& name) {
+  return name.isEmpty() ? group : group + u"/"_s + name;
+}
+
 void addCatalogItems(
     CurveTreeView* tree_view, const CatalogModel* catalog, const TopicDemandTracker* tracker,
     const std::vector<CatalogItem>& items) {
@@ -214,9 +292,61 @@ void addCatalogItems(
   }
   const QHash<DatasetId, QSet<QString>> active_sets = buildActiveSets(*catalog, tracker);
   std::vector<CurveTreeView::CurvePath> paths;
-  paths.reserve(items.size());
+  paths.reserve(items.size() * 2);
+  QHash<DatasetId, std::optional<CurveCatalogConfig>> catalog_configs;
   for (const CatalogItem& item : items) {
-    paths.push_back(treePathFromCatalogItem(item, active_sets));
+    if (!catalog_configs.contains(item.dataset_id)) {
+      catalog_configs.insert(item.dataset_id, curveCatalogConfig(*catalog, item.dataset_id));
+    }
+  }
+  QHash<QString, QSet<int>> instances_by_dataset_topic;
+  for (const CatalogItem& item : items) {
+    const auto config = catalog_configs.value(item.dataset_id);
+    if (config && item.topic_name.startsWith(config->topic_prefix)) {
+      const TopicInstance instance = topicInstance(item.topic_name);
+      const QString key = QString::number(item.dataset_id) + u"\x1f"_s + instance.topic;
+      instances_by_dataset_topic[key].insert(instance.instance);
+    }
+  }
+  for (const CatalogItem& item : items) {
+    CurveTreeView::CurvePath path = treePathFromCatalogItem(item, active_sets);
+    const auto config = catalog_configs.value(item.dataset_id);
+    if (!config || !item.topic_name.startsWith(config->topic_prefix)) {
+      paths.push_back(std::move(path));
+      continue;
+    }
+
+    const TopicInstance instance = topicInstance(item.topic_name);
+    const QString original_topic = instance.topic.mid(config->topic_prefix.size());
+    const QString source_topic = item.topic_name.mid(config->topic_prefix.size());
+    const QString key = QString::number(item.dataset_id) + u"\x1f"_s + instance.topic;
+    const bool multiple_instances = config->group_instances && instances_by_dataset_topic.value(key).size() > 1;
+
+    CurveTreeView::CurvePath detailed = path;
+    detailed.topic = catalogGroupPath(config->detail_group, original_topic);
+    if (multiple_instances) {
+      detailed.field = u"#%1/"_s.arg(instance.instance) + path.field;
+    }
+    detailed.tooltip = QObject::tr("Original signal: %1").arg((item.topic_name + u"/"_s + path.field).toHtmlEscaped());
+    paths.push_back(std::move(detailed));
+
+    if (const ScalarFieldPayload* scalar = asScalarField(item)) {
+      auto common_field = config->common_fields.constFind(source_topic + u"/"_s + scalar->field_path);
+      if (common_field == config->common_fields.constEnd() && instance.instance == 0) {
+        common_field = config->common_fields.constFind(original_topic + u"/"_s + scalar->field_path);
+      }
+      if (common_field != config->common_fields.constEnd()) {
+        CurveTreeView::CurvePath common = path;
+        common.topic = catalogGroupPath(config->common_group, common_field->group);
+        common.field = common_field->label;
+        if (multiple_instances) {
+          common.field = u"实例 #%1/"_s.arg(instance.instance) + common_field->label;
+        }
+        common.tooltip =
+            QObject::tr("Original signal: %1").arg((item.topic_name + u"/"_s + scalar->field_path).toHtmlEscaped());
+        paths.push_back(std::move(common));
+      }
+    }
   }
   tree_view->addCatalogItems(paths);
 }
@@ -552,6 +682,26 @@ void CurveListPanel::setCatalog(CatalogModel* catalog) {
   });
 }
 
+void CurveListPanel::setSessionManager(SessionManager* session) {
+  if (session_ == session) {
+    return;
+  }
+  if (session_ != nullptr) {
+    disconnect(session_, &SessionManager::datasetMetadataChanged, this, nullptr);
+  }
+  session_ = session;
+  if (session_ == nullptr) {
+    return;
+  }
+  connect(session_, &SessionManager::datasetMetadataChanged, this, [this](DatasetId dataset_id) {
+    if (catalog_ != nullptr && std::ranges::any_of(catalog_->datasets(), [dataset_id](const auto& dataset) {
+          return dataset.first == dataset_id;
+        })) {
+      rebuildTree(tree_view_, catalog_, tracker_, custom_rows_);
+    }
+  });
+}
+
 void CurveListPanel::setTopicDemandTracker(TopicDemandTracker* tracker) {
   if (tracker_ == tracker) {
     return;
@@ -860,10 +1010,19 @@ void CurveListPanel::onTreeContextMenu(const QPoint& pos) {
   const bool single_file_backed = dataset_ids.size() == 1 && source_path_resolver_ != nullptr &&
                                   !source_path_resolver_(dataset_ids.front()).isEmpty();
   QPushButton* info_button = add_item(u":/resources/svg/diag_info.svg"_s, tr("Info"), false, dataset_ids.size() == 1);
+  const DatasetId first = dataset_ids.front();
+  const auto dataset_metadata = catalog_->datasetMetadata(first);
+  QPushButton* events_button = nullptr;
+  if (single_file_backed && session_ != nullptr) {
+    const std::string marker_name = sdk::markerObjectTopicName(sdk::kGlobalMarkerTopic);
+    if (session_->objectStore().findTopic(first, marker_name).has_value()) {
+      events_button = add_item(u":/resources/svg/markers.svg"_s, tr("Event Labels..."), false, true);
+    }
+  }
   QPushButton* parameters_button = nullptr;
-  if (const auto metadata = catalog_->datasetMetadata(dataset_ids.front())) {
-    const auto snapshot = QJsonDocument::fromJson(metadata->json.toUtf8()).object()
-                              .value("parameter_snapshot"_L1).toObject();
+  if (const auto metadata = dataset_metadata) {
+    const auto snapshot =
+        QJsonDocument::fromJson(metadata->json.toUtf8()).object().value("parameter_snapshot"_L1).toObject();
     if (!snapshot.isEmpty()) {
       parameters_button = add_item(u":/resources/svg/tune.svg"_s, tr("Parameters..."), false, true);
     }
@@ -887,8 +1046,10 @@ void CurveListPanel::onTreeContextMenu(const QPoint& pos) {
       QTimer::singleShot(0, this, action);
     });
   };
-  const DatasetId first = dataset_ids.front();
   on_click(info_button, [this, first]() { emit datasetInfoRequested(first); });
+  if (events_button != nullptr) {
+    on_click(events_button, [this, first]() { showMarkerEventList(first); });
+  }
   if (parameters_button != nullptr) {
     on_click(parameters_button, [this, first]() { emit datasetInfoRequested(first); });
   }
@@ -899,6 +1060,211 @@ void CurveListPanel::onTreeContextMenu(const QPoint& pos) {
   on_click(remove_button, [this, dataset_ids]() { emit removeDatasetsRequested(dataset_ids); });
 
   showOwnedMenu(menu, tree_view_->viewport()->mapToGlobal(pos));
+}
+
+void CurveListPanel::showMarkerEventList(DatasetId dataset_id) {
+  if (session_ == nullptr || catalog_ == nullptr) {
+    return;
+  }
+  ObjectStore& store = session_->objectStore();
+  const std::string marker_name = sdk::markerObjectTopicName(sdk::kGlobalMarkerTopic);
+  const std::optional<ObjectTopicId> marker_topic = store.findTopic(dataset_id, marker_name);
+  if (!marker_topic) {
+    QMessageBox::information(this, tr("Event Labels"), tr("This dataset has no timed event annotations."));
+    return;
+  }
+  const std::optional<ResolvedObjectEntry> entry = store.latestAt(*marker_topic, std::numeric_limits<Timestamp>::max());
+  if (!entry) {
+    QMessageBox::information(this, tr("Event Labels"), tr("This dataset has no timed event annotations."));
+    return;
+  }
+  const auto decoded = deserializePlotMarkers(entry->payload.bytes.data(), entry->payload.bytes.size());
+  if (!decoded) {
+    QMessageBox::warning(this, tr("Event Labels"), tr("The event annotations could not be decoded."));
+    return;
+  }
+
+  sdk::PlotMarkers original = *decoded;
+  std::vector<std::size_t> event_indexes;
+  for (std::size_t i = 0; i < original.markers.size(); ++i) {
+    const sdk::PlotMarker& marker = original.markers[i];
+    const bool has_event_key = std::any_of(marker.metadata.begin(), marker.metadata.end(), [](const auto& property) {
+      return property.key == "event_key";
+    });
+    if (has_event_key) {
+      event_indexes.push_back(i);
+    }
+  }
+  if (event_indexes.empty()) {
+    QMessageBox::information(this, tr("Event Labels"), tr("This dataset has no selectable event labels."));
+    return;
+  }
+
+  QDialog dialog(this);
+  dialog.setWindowTitle(tr("Event Labels — %1").arg(catalog_->datasetLabel(dataset_id).value_or(QString{})));
+  dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+  auto* layout = new QVBoxLayout(&dialog);
+  auto* hint =
+      new QLabel(tr("Check an event to show its label and trigger line. Click a row to jump to its time."), &dialog);
+  hint->setWordWrap(true);
+  layout->addWidget(hint);
+  auto* filter = new PJ::Search(&dialog);
+  filter->setPlaceholder(tr("Filter events..."));
+  filter->setVariant(PJ::Search::Variant::kStandalone);
+  layout->addWidget(filter);
+  auto* list = new QTreeWidget(&dialog);
+  list->setObjectName(u"markerEventTree"_s);
+  list->setColumnCount(3);
+  list->setHeaderLabels({tr("Time"), tr("Event"), tr("Type")});
+  auto* header_policy = PJ::HeaderResizePolicy::install(list->header(), 1, 20);
+  header_policy->setSectionWidth(0, 76);
+  header_policy->setSectionWidth(2, 82);
+  list->setRootIsDecorated(true);
+  list->setAlternatingRowColors(true);
+  list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+  list->setUniformRowHeights(true);
+  auto* all = new QTreeWidgetItem(list, {tr("All event labels (%1)").arg(event_indexes.size()), QString{}, QString{}});
+  all->setFlags(all->flags() | Qt::ItemIsUserCheckable | Qt::ItemIsAutoTristate);
+  all->setData(0, Qt::UserRole, QStringLiteral("marker_event_parent"));
+
+  for (const std::size_t index : event_indexes) {
+    const sdk::PlotMarker& marker = original.markers[index];
+    const double raw_seconds = static_cast<double>(marker.t_start) / 1.0e9;
+    const std::optional<double> display_seconds =
+        display_time_resolver_ ? display_time_resolver_(dataset_id, marker.t_start) : std::nullopt;
+    const QString time_text = QString::number(display_seconds.value_or(raw_seconds), 'f', 3);
+    const QString label = QString::fromUtf8(marker.label.data(), static_cast<qsizetype>(marker.label.size()));
+    const QString category = QString::fromUtf8(marker.category.data(), static_cast<qsizetype>(marker.category.size()));
+    auto* child = new QTreeWidgetItem(all, {time_text, label, category});
+    child->setFlags(child->flags() | Qt::ItemIsUserCheckable | Qt::ItemIsSelectable | Qt::ItemIsEnabled);
+    const auto key = std::find_if(marker.metadata.begin(), marker.metadata.end(), [](const auto& property) {
+      return property.key == "event_key";
+    });
+    child->setCheckState(0, session_->isMarkerLabelVisible(dataset_id, key->value) ? Qt::Checked : Qt::Unchecked);
+    child->setData(0, Qt::UserRole, QString::fromStdString(key->value));
+    child->setData(0, Qt::UserRole + 1, static_cast<qulonglong>(index));
+    child->setToolTip(
+        0, QString::fromUtf8(marker.description.data(), static_cast<qsizetype>(marker.description.size())));
+    child->setToolTip(1, child->toolTip(0));
+    child->setToolTip(2, child->toolTip(0));
+  }
+  bool any_initially_checked = false;
+  bool any_initially_unchecked = false;
+  for (int i = 0; i < all->childCount(); ++i) {
+    any_initially_checked |= all->child(i)->checkState(0) == Qt::Checked;
+    any_initially_unchecked |= all->child(i)->checkState(0) == Qt::Unchecked;
+  }
+  all->setCheckState(
+      0, any_initially_checked && any_initially_unchecked ? Qt::PartiallyChecked
+         : any_initially_checked                          ? Qt::Checked
+                                                          : Qt::Unchecked);
+  all->setExpanded(event_indexes.size() <= 40);
+  layout->addWidget(list);
+  auto* buttons = new QDialogButtonBox(&dialog);
+  auto* show_all = buttons->addButton(tr("Show all"), QDialogButtonBox::ActionRole);
+  auto* show_selected = buttons->addButton(tr("Show selected"), QDialogButtonBox::ActionRole);
+  buttons->addButton(QDialogButtonBox::Close);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  layout->addWidget(buttons);
+
+  bool updating = false;
+  const auto apply_checked_events = [&]() {
+    std::unordered_set<std::string> enabled;
+    for (int i = 0; i < all->childCount(); ++i) {
+      if (all->child(i)->checkState(0) == Qt::Checked) {
+        enabled.insert(all->child(i)->data(0, Qt::UserRole).toString().toStdString());
+      }
+    }
+    session_->setMarkerLabelVisibility(dataset_id, std::move(enabled));
+  };
+  connect(list, &QTreeWidget::itemChanged, &dialog, [&](QTreeWidgetItem* item, int column) {
+    if (updating || column != 0) {
+      return;
+    }
+    updating = true;
+    if (item == all) {
+      const Qt::CheckState state = all->checkState(0) == Qt::Unchecked ? Qt::Unchecked : Qt::Checked;
+      for (int i = 0; i < all->childCount(); ++i) {
+        all->child(i)->setCheckState(0, state);
+      }
+    } else {
+      bool any_checked = false;
+      bool any_unchecked = false;
+      for (int i = 0; i < all->childCount(); ++i) {
+        any_checked |= all->child(i)->checkState(0) == Qt::Checked;
+        any_unchecked |= all->child(i)->checkState(0) == Qt::Unchecked;
+      }
+      const QSignalBlocker blocker(list);
+      all->setCheckState(
+          0, any_checked && any_unchecked ? Qt::PartiallyChecked
+             : any_checked                ? Qt::Checked
+                                          : Qt::Unchecked);
+    }
+    apply_checked_events();
+    updating = false;
+  });
+  connect(show_all, &QPushButton::clicked, &dialog, [&]() {
+    updating = true;
+    for (int i = 0; i < all->childCount(); ++i) {
+      all->child(i)->setCheckState(0, Qt::Checked);
+    }
+    all->setCheckState(0, Qt::Checked);
+    updating = false;
+    session_->clearMarkerLabelVisibility(dataset_id);
+  });
+  connect(show_selected, &QPushButton::clicked, &dialog, [&]() {
+    QSet<QTreeWidgetItem*> selected;
+    for (QTreeWidgetItem* item : list->selectedItems()) {
+      if (item != all) {
+        selected.insert(item);
+      }
+    }
+    if (selected.isEmpty()) {
+      return;
+    }
+    updating = true;
+    int checked = 0;
+    for (int i = 0; i < all->childCount(); ++i) {
+      all->child(i)->setCheckState(0, selected.contains(all->child(i)) ? Qt::Checked : Qt::Unchecked);
+      checked += selected.contains(all->child(i)) ? 1 : 0;
+    }
+    all->setCheckState(0, checked == all->childCount() ? Qt::Checked : Qt::PartiallyChecked);
+    updating = false;
+    apply_checked_events();
+  });
+  connect(list, &QTreeWidget::itemSelectionChanged, &dialog, [&]() {
+    const bool any_event =
+        std::ranges::any_of(list->selectedItems(), [all](const QTreeWidgetItem* item) { return item != all; });
+    show_selected->setEnabled(any_event);
+  });
+  connect(filter, &PJ::Search::textChanged, &dialog, [&](const QString& text) {
+    const QString needle = text.trimmed();
+    for (int i = 0; i < all->childCount(); ++i) {
+      QTreeWidgetItem* child = all->child(i);
+      const bool matches = needle.isEmpty() || child->text(1).contains(needle, Qt::CaseInsensitive) ||
+                           child->text(2).contains(needle, Qt::CaseInsensitive);
+      child->setHidden(!matches);
+    }
+    if (!needle.isEmpty()) {
+      all->setExpanded(true);
+    }
+  });
+  connect(list, &QTreeWidget::itemClicked, &dialog, [&](QTreeWidgetItem* item, int /*column*/) {
+    if (item == all || !event_seek_handler_) {
+      return;
+    }
+    const qulonglong raw_index = item->data(0, Qt::UserRole + 1).toULongLong();
+    if (raw_index < original.markers.size()) {
+      const Timestamp raw_time = original.markers[static_cast<std::size_t>(raw_index)].t_start;
+      if (const auto display = display_time_resolver_ ? display_time_resolver_(dataset_id, raw_time) : std::nullopt) {
+        event_seek_handler_(*display);
+      }
+    }
+  });
+  dialog.resize(640, 420);
+  show_selected->setEnabled(false);
+  dialog.exec();
 }
 
 void CurveListPanel::showTopicContextMenu(QTreeWidgetItem* clicked, const QPoint& pos) {

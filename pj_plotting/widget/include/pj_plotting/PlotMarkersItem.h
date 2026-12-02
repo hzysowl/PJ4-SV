@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <utility>
 #include <vector>
 
 #include "pj_base/builtin/plot_markers.hpp"
@@ -91,7 +92,8 @@ class PlotMarkersItem : public QwtPlotItem {
   /// Paints one object topic's set (decoded through `decode_cache_`), raw times mapped through `offset`.
   void drawTopic(
       QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap, const QRectF& canvasRect,
-      const QFontMetrics& fm, const ObjectStore& store, ObjectTopicId topic_id, DisplayOffset offset) const;
+      const QFontMetrics& fm, const ObjectStore& store, ObjectTopicId topic_id, DatasetId dataset, DisplayOffset offset,
+      std::vector<std::vector<std::pair<double, double>>>& label_intervals, int max_label_lanes) const;
 
   SessionManager* session_ = nullptr;
   std::function<std::vector<MarkerTarget>()> targets_provider_;

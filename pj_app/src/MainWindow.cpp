@@ -1057,6 +1057,7 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   connect(ui_->tabbedPlotWidget, &TabbedPlotWidget::tabAdded, this, &MainWindow::onPlotTabAdded);
   wireExistingPlots();
   ui_->curveListPanel->setCatalog(&session_->catalogModel());
+  ui_->curveListPanel->setSessionManager(&session_->sessionManager());
   ui_->curveListPanel->setTopicDemandTracker(&session_->topicDemandTracker());
   ui_->curveListPanel->setTopicDemandController(topic_demand_controller_.get());
   // The curve list marks what the selected widget shows; onDockFocused re-schedules it.
@@ -1181,6 +1182,37 @@ MainWindow::MainWindow(QString extensions_dir, QWidget* parent)
   });
   ui_->curveListPanel->setDisplayTimeResolver([this](DatasetId dataset_id, Timestamp raw_ns) {
     return displayTimeForSource({static_cast<uint32_t>(dataset_id)}, raw_ns);
+  });
+  ui_->curveListPanel->setEventSeekHandler([this](double seconds) {
+    PlaybackEngine& playback = session_->playbackEngine();
+    const double target = std::clamp(seconds, playback.rangeMin().value, playback.rangeMax().value);
+    playback.setCurrentTime(DisplaySeconds{target});
+    forEachPlot([&](PlotWidget* plot) {
+      if (plot->isEmpty() || plot->isXYPlot()) {
+        return;
+      }
+      const QRectF visible = plot->currentBoundingRect();
+      if (visible.isValid() && target >= visible.left() && target <= visible.right()) {
+        return;
+      }
+      double span = visible.isValid() ? visible.width() : playback.rangeMax().value - playback.rangeMin().value;
+      if (!(span > 0.0)) {
+        span = 10.0;
+      }
+      double left = target - span / 2.0;
+      double right = left + span;
+      if (left < playback.rangeMin().value) {
+        left = playback.rangeMin().value;
+        right = left + span;
+      }
+      if (right > playback.rangeMax().value) {
+        right = playback.rangeMax().value;
+        left = std::max(playback.rangeMin().value, right - span);
+      }
+      if (left < right) {
+        plot->setVisibleXRange(left, right);
+      }
+    });
   });
   // Connected after the catalog's own slot, so the new topics already have catalog keys. A removal needs nothing:
   // the panel prunes on itemsRemoved.

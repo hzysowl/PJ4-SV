@@ -248,6 +248,23 @@ TEST(CurveTreeViewTest, SortsTopLevelGroupsAndChildren) {
   EXPECT_EQ(childNames(alpha), (std::vector<std::string>{"bravo", "charlie", "delta"}));
 }
 
+TEST(CurveTreeViewTest, SortsNumericGroupPrefixesNaturally) {
+  PJ::CurveTreeView view;
+  view.addCatalogItems({
+      PJ::CurveTreeView::CurvePath{
+          .key = u"ten"_s, .dataset = u"dataset"_s, .topic = u"10.传感器数据"_s, .field = u"item"_s},
+      PJ::CurveTreeView::CurvePath{
+          .key = u"two"_s, .dataset = u"dataset"_s, .topic = u"2.遥控器输入"_s, .field = u"item"_s},
+      PJ::CurveTreeView::CurvePath{
+          .key = u"one"_s, .dataset = u"dataset"_s, .topic = u"1.控制模式"_s, .field = u"item"_s},
+  });
+
+  ASSERT_EQ(view.topLevelItemCount(), 1);
+  EXPECT_EQ(
+      childNames(view.topLevelItem(0)),
+      (std::vector<std::string>{"1.控制模式", "2.遥控器输入", "10.传感器数据"}));
+}
+
 TEST(CurveTreeViewTest, BatchedCatalogInsertSortsTopLevelGroupsAndChildren) {
   PJ::CurveTreeView view;
 

@@ -46,39 +46,47 @@ PJ::sdk::ColorRGBA markerColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255)
 }
 
 std::string navStateName(int state) {
+  // SVehicle's firmware enum differs from stock PX4; this is the DataLoadULog mapping.
   switch (state) {
-    case 0: return "MANUAL";
-    case 1: return "ALTCTL";
-    case 2: return "POSCTL";
-    case 3: return "AUTO_MISSION";
-    case 4: return "AUTO_LOITER";
-    case 5: return "AUTO_RTL";
-    case 6: return "AUTO_LAND";
-    case 8: return "AUTO_FOLLOW_TARGET";
-    case 9: return "AUTO_PRECLAND";
-    case 10: return "ORBIT";
-    case 11: return "AUTO_VTOL_TAKEOFF";
-    case 12: return "OFFBOARD";
-    case 13: return "STAB";
-    case 14: return "RATTITUDE";
-    case 15: return "AUTO_TAKEOFF";
-    case 17: return "ACRO";
-    case 18: return "DESCEND";
-    case 19: return "TERMINATION";
-    default: return "NAV_STATE_" + std::to_string(state);
+    case 0: return "手动";
+    case 1: return "定高";
+    case 2: return "定点";
+    case 3: return "任务";
+    case 4: return "保持";
+    case 5: return "返航";
+    case 8: return "发动机故障";
+    case 10: return "特技";
+    case 12: return "下降";
+    case 13: return "终止";
+    case 14: return "offboard";
+    case 15: return "自稳";
+    case 17: return "起飞";
+    case 18: return "降落";
+    case 19: return "跟随";
+    case 20: return "精准降落";
+    case 21: return "轨道飞行";
+    case 22: return "垂起起飞";
+    case 23: return "攻击";
+    case 24: return "跟随吊舱";
+    case 25: return "手动攻击";
+    default: return "手动";
   }
 }
 
 PJ::sdk::ColorRGBA navStateColor(int state) {
   switch (state) {
-    case 3: case 4: case 5: case 6: case 9: case 11: case 15:
+    case 3: case 4: case 5:
       return markerColor(59, 130, 246, 48);
-    case 12:
+    case 12: case 14: case 19: case 21: case 24:
       return markerColor(20, 184, 166, 48);
-    case 19:
+    case 8: case 13: case 23: case 25:
       return markerColor(220, 38, 38, 56);
-    case 0: case 1: case 2: case 13: case 14: case 17:
+    case 10:
+      return markerColor(245, 158, 11, 50);
+    case 0: case 1: case 2: case 15:
       return markerColor(34, 197, 94, 42);
+    case 17: case 18: case 20: case 22:
+      return markerColor(59, 130, 246, 48);
     default:
       return markerColor(148, 163, 184, 40);
   }
@@ -94,7 +102,139 @@ void appendEventMarker(
   marker.description = std::move(description);
   marker.category = std::move(category);
   marker.severity = severity;
+  marker.metadata.push_back({
+      .key = "event_key",
+      .value = marker.category + ":" + std::to_string(time) + ":" + std::to_string(markers.markers.size()),
+  });
   markers.markers.push_back(std::move(marker));
+}
+
+QJsonObject curveCatalogMetadata() {
+  struct CommonField {
+    const char* source;
+    const char* group;
+    const char* label;
+  };
+  const CommonField common_fields[] = {
+      {"vehicle_status/nav_state", "1.控制模式", "飞行模式"},
+      {"manual_control_setpoint/y", "2.遥控器输入", "滚转"},
+      {"manual_control_setpoint/x", "2.遥控器输入", "俯仰"},
+      {"manual_control_setpoint/r", "2.遥控器输入", "偏航"},
+      {"manual_control_setpoint/z", "2.遥控器输入", "油门"},
+      {"manual_control_setpoint/aux1", "2.遥控器输入", "辅助1"},
+      {"manual_control_setpoint/aux2", "2.遥控器输入", "辅助2"},
+      {"manual_control_switches/mode_slot", "2.遥控器输入", "模式开关"},
+      {"manual_control_switches/kill_switch", "2.遥控器输入", "切换动力开关"},
+      {"vehicle_local_position/x", "3.位置信息", "x轴位置_测量"},
+      {"vehicle_local_position/y", "3.位置信息", "y轴位置_测量"},
+      {"trajectory_setpoint/x", "3.位置信息", "x轴位置_期望"},
+      {"trajectory_setpoint/y", "3.位置信息", "y轴位置_期望"},
+      {"vehicle_global_position/lon", "3.位置信息", "经度"},
+      {"vehicle_global_position/lat", "3.位置信息", "纬度"},
+      {"vehicle_gps_position/alt", "4.高度信息", "海拔高度(GNSS高度)"},
+      {"trajectory_setpoint/z", "4.高度信息", "融合高度_期望"},
+      {"vehicle_local_position/z", "4.高度信息", "融合高度_测量"},
+      {"vehicle_air_data/baro_alt_meter", "4.高度信息", "气压高度"},
+      {"distance_sensor/current_distance", "4.高度信息", "雷达高度"},
+      {"airspeed_validated/true_airspeed_m_s", "5.速度信息", "空速"},
+      {"airspeed_validated/indicated_airspeed_m_s", "5.速度信息", "表显空速"},
+      {"vehicle_gps_position/vel_m_s", "5.速度信息", "GNSS速度"},
+      {"vehicle_local_position/vz", "5.速度信息", "垂直速度_测量"},
+      {"vehicle_local_position/vx", "5.速度信息", "北向速度_测量"},
+      {"vehicle_local_position/vy", "5.速度信息", "东向速度_测量"},
+      {"trajectory_setpoint/vz", "5.速度信息", "垂直速度_期望"},
+      {"trajectory_setpoint/vx", "5.速度信息", "北向速度_期望"},
+      {"trajectory_setpoint/vy", "5.速度信息", "东向速度_期望"},
+      {"vehicle_attitude_setpoint/pitch_body", "6.姿态角度", "俯仰角_期望"},
+      {"vehicle_attitude_setpoint/roll_body", "6.姿态角度", "滚转角_期望"},
+      {"vehicle_attitude_setpoint/yaw_body", "6.姿态角度", "偏航角_期望"},
+      {"vehicle_attitude/pitch", "6.姿态角度", "俯仰角_测量"},
+      {"vehicle_attitude/roll", "6.姿态角度", "滚转角_测量"},
+      {"vehicle_attitude/yaw", "6.姿态角度", "偏航角_测量"},
+      {"vehicle_rates_setpoint/pitch", "7.姿态角速度", "俯仰角速度_期望"},
+      {"vehicle_rates_setpoint/roll", "7.姿态角速度", "滚转角速度_期望"},
+      {"vehicle_rates_setpoint/yaw", "7.姿态角速度", "偏航角速度_期望"},
+      {"vehicle_angular_velocity/xyz.01", "7.姿态角速度", "俯仰角速度_测量"},
+      {"vehicle_angular_velocity/xyz.00", "7.姿态角速度", "滚转角速度_测量"},
+      {"vehicle_angular_velocity/xyz.02", "7.姿态角速度", "偏航角速度_测量"},
+      {"actuator_controls_0/control.00", "8.控制量", "滚转控制量"},
+      {"actuator_controls_0/control.01", "8.控制量", "俯仰控制量"},
+      {"actuator_controls_0/control.02", "8.控制量", "偏航控制量"},
+      {"actuator_controls_0/control.03", "8.控制量", "油门控制量"},
+      {"actuator_outputs/output.00", "9.控制通道输出", "主通道1"},
+      {"actuator_outputs/output.01", "9.控制通道输出", "主通道2"},
+      {"actuator_outputs/output.02", "9.控制通道输出", "主通道3"},
+      {"actuator_outputs/output.03", "9.控制通道输出", "主通道4"},
+      {"actuator_outputs/output.04", "9.控制通道输出", "主通道5"},
+      {"actuator_outputs/output.05", "9.控制通道输出", "主通道6"},
+      {"actuator_outputs/output.06", "9.控制通道输出", "主通道7"},
+      {"actuator_outputs/output.07", "9.控制通道输出", "主通道8"},
+      {"actuator_outputs/#1/output.00", "9.控制通道输出", "辅助通道1"},
+      {"actuator_outputs/#1/output.01", "9.控制通道输出", "辅助通道2"},
+      {"actuator_outputs/#1/output.02", "9.控制通道输出", "辅助通道3"},
+      {"actuator_outputs/#1/output.03", "9.控制通道输出", "辅助通道4"},
+      {"actuator_outputs/#1/output.04", "9.控制通道输出", "辅助通道5"},
+      {"actuator_outputs/#1/output.05", "9.控制通道输出", "辅助通道6"},
+      {"actuator_outputs/#1/output.06", "9.控制通道输出", "辅助通道7"},
+      {"actuator_outputs/#1/output.07", "9.控制通道输出", "辅助通道8"},
+      {"vehicle_imu_status/gyro_vibration_metric", "10.传感器数据", "陀螺仪震动指标"},
+      {"vehicle_imu_status/accel_vibration_metric", "10.传感器数据", "加速度计震动指标"},
+      {"sensor_accel/x", "10.传感器数据", "前向加速度"},
+      {"sensor_accel/y", "10.传感器数据", "横向加速度"},
+      {"sensor_accel/z", "10.传感器数据", "垂直加速度"},
+      {"sensor_gyro/x", "10.传感器数据", "滚转角速度"},
+      {"sensor_gyro/y", "10.传感器数据", "俯仰角速度"},
+      {"sensor_gyro/z", "10.传感器数据", "偏航角速度"},
+      {"vehicle_gps_position/lon", "11.GNSS信息", "经度(Longitude)"},
+      {"vehicle_gps_position/lat", "11.GNSS信息", "纬度(Latitude)"},
+      {"vehicle_gps_position/vel_n_m_s", "11.GNSS信息", "GNSS北向速度"},
+      {"vehicle_gps_position/vel_e_m_s", "11.GNSS信息", "GNSS东向速度"},
+      {"vehicle_gps_position/vel_d_m_s", "11.GNSS信息", "GNSS垂直速度"},
+      {"vehicle_gps_position/satellites_used", "11.GNSS信息", "卫星数量"},
+      {"vehicle_gps_position/fix_type", "11.GNSS信息", "定位状态"},
+      {"vehicle_gps_position/eph", "11.GNSS信息", "HDOP"},
+      {"vehicle_gps_position/epv", "11.GNSS信息", "VDOP"},
+      {"vehicle_gps_position/s_variance_m_s", "11.GNSS信息", "SDOP"},
+      {"battery_status/voltage_filtered_v", "12.电源监控", "电池总电压"},
+      {"battery_status/current_filtered_a", "12.电源监控", "电池总电流"},
+      {"system_power/voltage5v_v", "12.电源监控", "5V输出电压"},
+      {"cpuload/load", "13.处理器运行监控", "CPU占用"},
+      {"cpuload/ram_usage", "13.处理器运行监控", "RAM占用"},
+      {"vehicle_imu_status/temperature_gyro", "13.处理器运行监控", "陀螺仪温度"},
+      {"vehicle_imu_status/temperature_accel", "13.处理器运行监控", "加速度计温度"},
+      {"airspeed/air_temperature_celsius", "13.处理器运行监控", "空速计温度"},
+      {"sensor_mag/#1/x", "14.磁航向", "外罗盘X"},
+      {"sensor_mag/#1/y", "14.磁航向", "外罗盘Y"},
+      {"sensor_mag/#1/z", "14.磁航向", "外罗盘Z"},
+      {"sensor_mag/x", "14.磁航向", "内罗盘X"},
+      {"sensor_mag/y", "14.磁航向", "内罗盘Y"},
+      {"sensor_mag/z", "14.磁航向", "内罗盘Z"},
+      {"vehicle_acceleration/xyz.00", "15.加速度计", "加速度计x轴值(前向)"},
+      {"vehicle_acceleration/xyz.01", "15.加速度计", "加速度计y轴值(右向)"},
+      {"vehicle_acceleration/xyz.02", "15.加速度计", "加速度计z轴值(下向)"},
+      {"vehicle_imu_status/#1/accel_vibration_metric", "16.震动数据", "加速度计震动值"},
+      {"vehicle_imu_status/#1/gyro_vibration_metric", "16.震动数据", "陀螺仪震动值"},
+      {"camera_pod_info/yaw_camera", "17.打击参数", "摄像头航向偏量"},
+      {"camera_pod_info/yaw_body", "17.打击参数", "机身航向"},
+      {"camera_pod_info/yaw", "17.打击参数", "目标航向"},
+      {"camera_pod_info/pitch", "17.打击参数", "摄像头俯仰角"},
+      {"camera_pod_info/roll", "17.打击参数", "摄像头横滚角"},
+      {"camera_pod_info/yaw_rate", "17.打击参数", "摄像头航向角速率"},
+      {"camera_pod_info/pitch_rate", "17.打击参数", "摄像头俯仰角速率"},
+      {"camera_pod_info/follow_status", "17.打击参数", "跟踪状态"},
+      {"vehicle_local_position/track_heading", "17.打击参数", "航迹角水平方向"},
+      {"vehicle_local_position/track_pitch", "17.打击参数", "航迹角俯仰方向"},
+  };
+  QJsonObject fields;
+  for (const CommonField& field : common_fields) {
+    fields.insert(
+        QString::fromLatin1(field.source),
+        QJsonObject{{"group", QString::fromUtf8(field.group)}, {"label", QString::fromUtf8(field.label)}});
+  }
+  return {
+      {"topic_prefix", "SLG/"},  {"common_group", "SLG/常用数据"}, {"detail_group", "SLG/详细数据"},
+      {"group_instances", true}, {"common_fields", fields},
+  };
 }
 
 struct Field {
@@ -293,6 +433,14 @@ class SlgSource final : public PJ::FileSourceBase {
 
  private:
   PJ::Status decode(QFile& file, bool progress) {
+    // The curve list consumes metadata as each topic arrives, before the final counts and snapshots exist.
+    if (auto saved = runtimeHost().setDatasetMetadata(
+            QJsonDocument(QJsonObject{{"format", "svehicle_slog"}, {"curve_catalog", curveCatalogMetadata()}})
+                .toJson(QJsonDocument::Compact)
+                .toStdString());
+        !saved) {
+      runtimeHost().reportMessage(PJ::DataSourceMessageLevel::kWarning, saved.error());
+    }
     Definitions definitions;
     std::map<quint16, Subscription> subscriptions;
     QJsonObject information;
@@ -663,7 +811,8 @@ class SlgSource final : public PJ::FileSourceBase {
                                {"skipped_data_records", skipped},  {"timed_messages", messages},
                                {"plot_markers", static_cast<qint64>(markers.markers.size())},
                                {"parameter_changes", changes},     {"info", information},
-                               {"parameter_snapshot", parameters}, {"changed_parameter_values", changed_parameters}};
+                               {"parameter_snapshot", parameters}, {"changed_parameter_values", changed_parameters},
+                               {"curve_catalog", curveCatalogMetadata()}};
     if (auto saved =
             runtimeHost().setDatasetMetadata(QJsonDocument(metadata).toJson(QJsonDocument::Compact).toStdString());
         !saved) {

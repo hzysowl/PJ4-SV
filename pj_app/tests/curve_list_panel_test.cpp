@@ -70,6 +70,20 @@ QTreeWidgetItem* findRowByCatalogKey(QTreeWidgetItem* item, const QString& catal
   return nullptr;
 }
 
+QTreeWidgetItem* findRowByName(QTreeWidgetItem* item, const QString& name) {
+  if (item != nullptr && item->text(0) == name) {
+    return item;
+  }
+  if (item != nullptr) {
+    for (int i = 0; i < item->childCount(); ++i) {
+      if (QTreeWidgetItem* found = findRowByName(item->child(i), name)) {
+        return found;
+      }
+    }
+  }
+  return nullptr;
+}
+
 QString keyOfTopic(const CatalogModel& catalog, const QString& topic_name) {
   for (const CatalogItem& item : catalog.items()) {
     if (item.topic_name == topic_name && isObjectTopic(item)) {
@@ -267,6 +281,157 @@ TEST(CurveListPanelTest, HoverTooltipReportsTypeAndCounts) {
   EXPECT_TRUE(image_tip.contains(u"<span style=\"font-weight:600\">Messages:</span> 0"_s)) << image_tip.toStdString();
   const QString dataset_tip = hover(tree->topLevelItem(0));
   EXPECT_TRUE(dataset_tip.contains(u"<span style=\"font-weight:600\">Topics:</span> 2"_s)) << dataset_tip.toStdString();
+}
+
+TEST(CurveListPanelTest, CatalogCommonAliasesShareIdentityAndDetailsGroupZeroInstances) {
+  AppSession app_session;
+  const DatasetId dataset = pj_test::createDataset(app_session, "sample.slg");
+  ASSERT_NE(dataset, 0U);
+  ASSERT_TRUE(app_session.sessionManager()
+                  .setDatasetMetadata(dataset, uR"({"format":"svehicle_slog"})"_s, u"data_load_slg"_s)
+                  .has_value());
+
+  DataWriter writer = app_session.sessionManager().dataEngine().createWriter();
+  const auto addTopic = [&](const char* topic_name, const std::vector<std::pair<const char*, double>>& columns) {
+    const auto topic = writer.registerTopic(dataset, TopicDescriptor{.name = topic_name});
+    EXPECT_TRUE(topic.has_value());
+    if (!topic) {
+      return;
+    }
+    for (const auto& [field, value] : columns) {
+      const auto column = writer.ensureColumn(*topic, field, PrimitiveType::kFloat64);
+      EXPECT_TRUE(column.has_value());
+    }
+    for (int row = 0; row < 3; ++row) {
+      EXPECT_TRUE(writer.beginRow(*topic, 1'000'000'000LL + row * 100'000'000LL).has_value());
+      for (std::size_t column = 0; column < columns.size(); ++column) {
+        writer.set(*topic, column, columns[column].second + row);
+      }
+      EXPECT_TRUE(writer.finishRow(*topic).has_value());
+    }
+  };
+  addTopic("SLG/vehicle_gps_position", {{"alt", 100.0}});
+  addTopic("SLG/battery_status", {{"voltage_filtered_v", 25.0}});
+  addTopic("SLG/actuator_outputs", {{"noutputs", 8.0}, {"output.00", 900.0}});
+  addTopic("SLG/actuator_outputs/#1", {{"noutputs", 8.0}, {"output.00", 1500.0}});
+  EXPECT_FALSE(app_session.sessionManager().commitChunks(writer.flushAll()).empty());
+  app_session.catalogModel().rebuildFromDatastore();
+
+  CurveListPanel panel;
+  panel.setCatalog(&app_session.catalogModel());
+  panel.setSessionManager(&app_session.sessionManager());
+  panel.resize(600, 600);
+  panel.show();
+  // The loader publishes its final document after the topics arrive. The panel must re-derive the grouped view then.
+  ASSERT_TRUE(
+      app_session.sessionManager()
+          .setDatasetMetadata(
+              dataset,
+              uR"JSON({"format":"svehicle_slog","curve_catalog":{"topic_prefix":"SLG/","common_group":"SLG/常用数据","detail_group":"SLG/详细数据","group_instances":true,"common_fields":{"vehicle_gps_position/alt":{"group":"４．高度信息","label":"海拔高度(GNSS高度)"},"battery_status/voltage_filtered_v":{"group":"１２．电源监控","label":"电池总电压"},"actuator_outputs/output.00":{"group":"９．控制通道输出","label":"主通道1"},"actuator_outputs/#1/output.00":{"group":"９．控制通道输出","label":"辅助通道1"}}}})JSON"_s,
+              u"data_load_slg"_s)
+          .has_value());
+  QApplication::processEvents();
+  auto* tree = panel.findChild<CurveTreeView*>(u"treeView"_s);
+  ASSERT_NE(tree, nullptr);
+
+  QString gps_key;
+  QString energy_key;
+  QString output_zero_key;
+  QString output_one_key;
+  for (const CatalogItem& item : app_session.catalogModel().items()) {
+    const auto* field = asScalarField(item);
+    if (field == nullptr) {
+      continue;
+    }
+    if (item.topic_name == u"SLG/vehicle_gps_position"_s && field->field_path == u"alt"_s) {
+      gps_key = item.key;
+    }
+    if (item.topic_name == u"SLG/battery_status"_s && field->field_path == u"voltage_filtered_v"_s) {
+      energy_key = item.key;
+    }
+    if (item.topic_name == u"SLG/actuator_outputs"_s && field->field_path == u"output.00"_s) {
+      output_zero_key = item.key;
+    }
+    if (item.topic_name == u"SLG/actuator_outputs/#1"_s && field->field_path == u"output.00"_s) {
+      output_one_key = item.key;
+    }
+  }
+  ASSERT_FALSE(gps_key.isEmpty());
+  ASSERT_FALSE(energy_key.isEmpty());
+  ASSERT_FALSE(output_zero_key.isEmpty());
+  ASSERT_FALSE(output_one_key.isEmpty());
+
+  const auto rowsForKey = [&](const QString& key) {
+    QList<QTreeWidgetItem*> rows;
+    std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* item) {
+      if (CurveTreeView::catalogKeyOf(item) == key) {
+        rows.push_back(item);
+      }
+      for (int i = 0; i < item->childCount(); ++i) {
+        walk(item->child(i));
+      }
+    };
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+      walk(tree->topLevelItem(i));
+    }
+    return rows;
+  };
+  const QList<QTreeWidgetItem*> gps_rows = rowsForKey(gps_key);
+  ASSERT_EQ(gps_rows.size(), 2);
+  EXPECT_EQ(gps_rows[0]->data(0, Qt::UserRole).toString(), gps_key);
+  EXPECT_EQ(gps_rows[1]->data(0, Qt::UserRole).toString(), gps_key);
+  const QString gps_row_names =
+      gps_rows[0]->text(0) + gps_rows[1]->text(0) + gps_rows[0]->parent()->text(0) + gps_rows[1]->parent()->text(0);
+  EXPECT_TRUE(gps_row_names.contains(u"海拔高度"_s));
+  EXPECT_TRUE(gps_row_names.contains(u"详细数据"_s));
+
+  const auto* output_zero = findRowByCatalogKey(tree->invisibleRootItem(), output_zero_key);
+  const auto* output_one = findRowByCatalogKey(tree->invisibleRootItem(), output_one_key);
+  ASSERT_NE(output_zero, nullptr);
+  ASSERT_NE(output_one, nullptr);
+  EXPECT_TRUE(output_zero->parent()->text(0).contains(u"#0"_s));
+  EXPECT_TRUE(output_one->parent()->text(0).contains(u"#1"_s));
+  EXPECT_NE(output_zero->data(0, Qt::UserRole).toString(), output_one->data(0, Qt::UserRole).toString());
+  EXPECT_EQ(rowsForKey(energy_key).size(), 2);
+  EXPECT_EQ(app_session.catalogModel().scalarValueAt(output_zero_key, 1.0), 900.0);
+  EXPECT_EQ(app_session.catalogModel().scalarValueAt(output_one_key, 1.0), 1500.0);
+  EXPECT_EQ(app_session.catalogModel().scalarValueAt(gps_key, 1.1), 101.0);
+
+  const QTreeWidgetItem* details_topic = findRowByName(tree->invisibleRootItem(), u"SLG/详细数据/actuator_outputs"_s);
+  ASSERT_NE(details_topic, nullptr);
+  QStringList detail_instances;
+  for (int i = 0; i < details_topic->childCount(); ++i) {
+    detail_instances << details_topic->child(i)->text(0);
+  }
+  EXPECT_EQ(detail_instances, QStringList({u"#0"_s, u"#1"_s}));
+  EXPECT_FALSE(details_topic->isExpanded());
+  for (int i = 0; i < details_topic->childCount(); ++i) {
+    EXPECT_FALSE(details_topic->child(i)->isExpanded()) << "instance groups must start collapsed";
+  }
+  QStringList common_output_labels;
+  for (const QTreeWidgetItem* row : rowsForKey(output_zero_key)) {
+    if (row->parent()->text(0).contains(u"#0"_s)) {
+      common_output_labels << row->text(0);
+    }
+  }
+  for (const QTreeWidgetItem* row : rowsForKey(output_one_key)) {
+    if (row->parent()->text(0).contains(u"#1"_s)) {
+      common_output_labels << row->text(0);
+    }
+  }
+  EXPECT_TRUE(common_output_labels.contains(u"主通道1"_s));
+  EXPECT_TRUE(common_output_labels.contains(u"辅助通道1"_s));
+
+  QSignalSpy marker_changes(&app_session.sessionManager(), &SessionManager::markersChanged);
+  app_session.sessionManager().setMarkerLabelVisibility(dataset, {"event-1"});
+  EXPECT_TRUE(app_session.sessionManager().isMarkerLabelVisible(dataset, "event-1"));
+  EXPECT_FALSE(app_session.sessionManager().isMarkerLabelVisible(dataset, "event-2"));
+  EXPECT_EQ(marker_changes.count(), 1);
+  app_session.sessionManager().clearMarkerLabelVisibility(dataset);
+  EXPECT_TRUE(app_session.sessionManager().isMarkerLabelVisible(dataset, "event-2"));
+  EXPECT_EQ(marker_changes.count(), 2);
+  app_session.sessionManager().removeDataset(dataset);
+  EXPECT_TRUE(app_session.sessionManager().isMarkerLabelVisible(dataset, "event-2"));
 }
 
 // A plugin-supplied description and unit show on the field row and on its topic's row, HTML-escaped with line breaks

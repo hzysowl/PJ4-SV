@@ -60,10 +60,10 @@
     {
       "id": "datasets_tree",
       "name": "Datasets panel",
-      "summary": "Every loaded file or stream is a dataset, listed with its topics and fields as a tree. The filter box searches by name, three buttons show or hide plot series, 2D image topics and 3D scene topics, and right-clicking a dataset offers Info, Merge, Reload, Replace and Remove. The series and topics the selected plot or view shows are written in semi-bold italic, together with the groups that contain them.",
+      "summary": "Every loaded file or stream is a dataset with topics and fields as a tree. Plugin metadata can add localized common data beside the original detailed signals, with repeated message instances kept collapsed under #0, #1, and so on. The filter box searches by name, three buttons filter plot, image, and 3D topics, and the dataset menu offers Info, Merge, Reload, Replace, and Remove. A dataset with timed markers also offers Event Labels... to choose labels and trigger lines, show all, or keep only selected events.",
       "entry_point": "Datasets panel → Filter... box; right-click a dataset for its options",
-      "evidence": "pj_app/src/ui/CurveListPanel.ui#labelTimeseries; pj_widgets/src/Search.cpp#tr(\"Filter...\"); pj_app/src/ui/CurveListPanel.cpp#tr(\"Info\")",
-      "verified": "2026-10-21 in-app on release-4.1 e275111c: the Filter... box, the three show/hide buttons and the dataset right-click menu"
+      "evidence": "pj_app/src/ui/CurveListPanel.ui#labelTimeseries; pj_widgets/src/Search.cpp#tr(\"Filter...\"); pj_app/src/ui/CurveListPanel.cpp#tr(\"Info\"); pj_app/src/ui/CurveListPanel.cpp#curve_catalog; pj_app/src/ui/CurveListPanel.cpp#tr(\"Event Labels...\")",
+      "verified": "2026-10-21 in-app on release-4.1 e275111c: the Filter... box, the three show/hide buttons and the dataset right-click menu; 2026-12-01 the grouped/locale tree and marker visibility through their automated tests, plus a headless MCP UI pass at 1569x941 for the tree, Event Labels dialog, and non-overlapping plot labels"
     },
     {
       "id": "custom_series",

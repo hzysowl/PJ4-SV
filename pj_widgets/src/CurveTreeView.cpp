@@ -4,6 +4,7 @@
 #include "pj_widgets/CurveTreeView.h"
 
 #include <QApplication>
+#include <QCollator>
 #include <QDataStream>
 #include <QDateTime>
 #include <QDrag>
@@ -113,7 +114,12 @@ QStringList splitPath(const QString& name) {
 }
 
 QString normalizedPathSegment(QString path) {
-  path.replace('.', '/');
+  // Old editors spell array indices as .00, .01, ...; other dots belong to labels such as "1.控制模式".
+  for (qsizetype dot = path.indexOf('.'); dot >= 0; dot = path.indexOf('.', dot + 1)) {
+    if (dot + 1 < path.size() && path.at(dot + 1).isDigit()) {
+      path[dot] = '/';
+    }
+  }
   while (path.startsWith('/')) {
     path.remove(0, 1);
   }
@@ -146,11 +152,17 @@ class CurveTreeItem : public QTreeWidgetItem {
   bool operator<(const QTreeWidgetItem& other) const override {
     const QString lhs_key = sortKeyForItem(*this);
     const QString rhs_key = sortKeyForItem(other);
-    const int folded_compare = QString::localeAwareCompare(lhs_key, rhs_key);
+    static const QCollator collator = [] {
+      QCollator value;
+      value.setNumericMode(true);
+      value.setCaseSensitivity(Qt::CaseInsensitive);
+      return value;
+    }();
+    const int folded_compare = collator.compare(lhs_key, rhs_key);
     if (folded_compare != 0) {
       return folded_compare < 0;
     }
-    return QString::localeAwareCompare(text(kNameColumn), other.text(kNameColumn)) < 0;
+    return collator.compare(text(kNameColumn), other.text(kNameColumn)) < 0;
   }
 };
 

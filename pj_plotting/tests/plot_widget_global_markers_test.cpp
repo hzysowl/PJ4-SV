@@ -9,9 +9,12 @@
 // persisted as <marker_scope scope="dataset|global"> children of <plot>.
 
 #include <gtest/gtest.h>
+#include <qwt_scale_map.h>
 
 #include <QApplication>
 #include <QDomDocument>
+#include <QImage>
+#include <QPainter>
 #include <QtGlobal>
 #include <algorithm>
 #include <string_view>
@@ -502,4 +505,68 @@ TEST(PlotWidgetGlobalMarkers, PendingScopeResolutionRebuildsRows) {
   EXPECT_EQ(plot.markerScopeRows().front(), PJ::MarkerScopeKey(*dataset, PJ::MarkerScope::kDataset));
   EXPECT_FALSE(plot.datasetMarkerScopeVisible(*dataset, PJ::MarkerScope::kDataset));
   EXPECT_EQ(changed_count, 1);
+}
+
+// The event selector suppresses a marker's label and trigger line together; the
+// payload and every other event remain intact.
+TEST(PlotWidgetGlobalMarkers, EventKeyVisibilityGatesTheWholeOverlayMarker) {
+  PJ::SessionManager session;
+  auto dataset = session.dataEngine().createDataset(PJ::DatasetDescriptor{.source_name = "events.slog"});
+  ASSERT_TRUE(dataset.has_value()) << dataset.error();
+  registerScopeTopic(session, *dataset, PJ::MarkerScope::kDataset);
+  const auto topic = session.objectStore().findTopic(
+      *dataset, PJ::sdk::markerObjectTopicName(PJ::markerScopeTopic(PJ::MarkerScope::kDataset)));
+  ASSERT_TRUE(topic.has_value());
+
+  PJ::sdk::PlotMarkers markers;
+  const auto append = [&](PJ::Timestamp time, std::string label, std::string key, PJ::sdk::ColorRGBA color) {
+    PJ::sdk::PlotMarker marker;
+    marker.kind = PJ::sdk::MarkerKind::kEvent;
+    marker.t_start = time;
+    marker.label = std::move(label);
+    marker.category = "event";
+    marker.color = color;
+    marker.metadata.push_back({.key = "event_key", .value = std::move(key)});
+    markers.markers.push_back(std::move(marker));
+  };
+  append(PJ::Timestamp{1'000'000'000}, "first", "first", {255, 0, 0, 255});
+  append(PJ::Timestamp{2'000'000'000}, "second", "second", {0, 0, 255, 255});
+  ASSERT_TRUE(session.objectStore().pushOwned(*topic, PJ::Timestamp{0}, PJ::serializePlotMarkers(markers)).has_value());
+
+  PJ::PlotMarkersItem overlay(&session);
+  overlay.setTargetsProvider([dataset = *dataset]() {
+    return std::vector<PJ::MarkerTarget>{PJ::MarkerTarget{dataset, PJ::markerInfoForScope(PJ::MarkerScope::kDataset)}};
+  });
+  QwtScaleMap x_map;
+  x_map.setScaleInterval(0.0, 3.0);
+  x_map.setPaintInterval(0.0, 400.0);
+  QwtScaleMap y_map;
+  y_map.setScaleInterval(-1.0, 1.0);
+  y_map.setPaintInterval(300.0, 0.0);
+
+  const auto coloredPixels = [&]() {
+    QImage image(400, 300, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    overlay.draw(&painter, x_map, y_map, QRectF(0.0, 0.0, 400.0, 300.0));
+    painter.end();
+    int red = 0;
+    int blue = 0;
+    for (int y = 0; y < image.height(); ++y) {
+      const QRgb* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+      for (int x = 0; x < image.width(); ++x) {
+        red += qRed(row[x]) > 180 && qRed(row[x]) > qBlue(row[x]) + 40 ? 1 : 0;
+        blue += qBlue(row[x]) > 180 && qBlue(row[x]) > qRed(row[x]) + 40 ? 1 : 0;
+      }
+    }
+    return std::pair{red, blue};
+  };
+
+  const auto [all_red, all_blue] = coloredPixels();
+  EXPECT_GT(all_red, 0);
+  EXPECT_GT(all_blue, 0);
+  session.setMarkerLabelVisibility(*dataset, {"second"});
+  const auto [hidden_red, selected_blue] = coloredPixels();
+  EXPECT_EQ(hidden_red, 0);
+  EXPECT_GT(selected_blue, 0);
 }

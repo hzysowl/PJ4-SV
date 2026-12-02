@@ -137,6 +137,19 @@ class SessionManager : public QObject {
   void notifyMarkersChanged() {
     emit markersChanged();
   }
+  void setMarkerLabelVisibility(DatasetId dataset, std::unordered_set<std::string> visible_marker_keys) {
+    marker_label_visibility_.insert_or_assign(dataset, std::move(visible_marker_keys));
+    emit markersChanged();
+  }
+  void clearMarkerLabelVisibility(DatasetId dataset) {
+    if (marker_label_visibility_.erase(dataset) != 0) {
+      emit markersChanged();
+    }
+  }
+  [[nodiscard]] bool isMarkerLabelVisible(DatasetId dataset, const std::string& marker_key) const {
+    const auto found = marker_label_visibility_.find(dataset);
+    return found == marker_label_visibility_.end() || found->second.contains(marker_key);
+  }
   /// Announces object topics registered or retired outside an ingest (a layout restore's on-demand step, the Custom
   /// Topics delete); the catalog relists on it.
   void notifyObjectTopicsChanged() {
@@ -545,6 +558,10 @@ class SessionManager : public QObject {
   // through publishedMarkerScopes (MarkerTopics.h).
   void markersChanged();
 
+  // A loader replaced or cleared a dataset's metadata document. The catalogue items themselves did not change, so a
+  // view that derives presentation from loader metadata rebuilds from the new document.
+  void datasetMetadataChanged(PJ::DatasetId dataset_id);
+
   // The global display frame changed (toggle, or a load moved the earliest sample). No topic changed, so plots drop
   // every curve adapter's cached offset and replot. Connect with qOverload<>(...).
   void displayOffsetChanged();
@@ -731,6 +748,9 @@ class SessionManager : public QObject {
     bool operator==(const MarkerInputStamp&) const = default;
   };
   std::unordered_map<TopicId, MarkerInputStamp> marker_input_stamps_;
+  // Optional per-dataset UI selection for markers carrying an event_key. The payload and exported timeline data stay
+  // intact; only the plot overlay changes.
+  std::unordered_map<DatasetId, std::unordered_set<std::string>> marker_label_visibility_;
   // Written from streaming worker threads (a plugin discovers or replaces a topic mid-stream) and read on the GUI
   // thread every render tick: guarded by object_parsers_mutex_ (shared in the parser* accessors, exclusive in
   // register, evict and clear). A replaced slot is destroyed outside the lock (its destructor may dlclose).
