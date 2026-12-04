@@ -1,0 +1,15 @@
+{
+  "mode": "attitude_only",
+  "namespace": "flight_attitude",
+  "display_hz": 10,
+  "max_gap_s": 0.6,
+  "wingspan_m": 2,
+  "attitude": {
+    "frame": "frd_ned_rpy_deg",
+    "fields": [
+      "demo_flight/roll_deg",
+      "demo_flight/pitch_deg",
+      "demo_flight/yaw_deg"
+    ]
+  }
+}

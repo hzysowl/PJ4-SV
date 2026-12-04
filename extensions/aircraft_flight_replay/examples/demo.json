@@ -1,0 +1,126 @@
+{
+  "namespace": "flight_replay",
+  "display_hz": 10,
+  "max_gap_s": 0.6,
+  "wingspan_m": 2,
+  "position": {
+    "frame": "enu",
+    "fields": [
+      "demo_flight/east_m",
+      "demo_flight/north_m",
+      "demo_flight/up_m"
+    ]
+  },
+  "attitude": {
+    "frame": "frd_ned_rpy_deg",
+    "fields": [
+      "demo_flight/roll_deg",
+      "demo_flight/pitch_deg",
+      "demo_flight/yaw_deg"
+    ]
+  },
+  "state": [
+    {
+      "label": "GS",
+      "field": "demo_flight/groundspeed_mps",
+      "unit": "m/s"
+    },
+    {
+      "label": "Mode",
+      "field": "demo_flight/mode_id",
+      "unit": ""
+    }
+  ],
+  "target": {
+    "kind": "active_waypoint",
+    "frame": "enu",
+    "fields": [
+      "demo_flight/target_e",
+      "demo_flight/target_n",
+      "demo_flight/target_u"
+    ],
+    "max_age_s": 1
+  },
+  "mission": {
+    "frame": "enu",
+    "points": [
+      {
+        "id": "WP1",
+        "xyz": [
+          0,
+          0,
+          5
+        ]
+      },
+      {
+        "id": "WP2",
+        "xyz": [
+          0,
+          20,
+          15
+        ]
+      },
+      {
+        "id": "WP3",
+        "xyz": [
+          20,
+          20,
+          15
+        ]
+      }
+    ]
+  },
+  "map": {
+    "frame": "enu",
+    "lines": [
+      {
+        "name": "Boundary",
+        "points": [
+          [
+            -5,
+            -5,
+            0
+          ],
+          [
+            25,
+            -5,
+            0
+          ],
+          [
+            25,
+            25,
+            0
+          ],
+          [
+            -5,
+            25,
+            0
+          ],
+          [
+            -5,
+            -5,
+            0
+          ]
+        ]
+      },
+      {
+        "name": "Runway",
+        "points": [
+          [
+            -4,
+            0,
+            0
+          ],
+          [
+            18,
+            0,
+            0
+          ]
+        ]
+      }
+    ]
+  },
+  "terrain": {
+    "file": "demo_grid.json"
+  }
+}

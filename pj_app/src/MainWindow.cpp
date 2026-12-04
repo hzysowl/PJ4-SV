@@ -223,6 +223,7 @@
 #include "pj_runtime/TransformService.h"
 #include "pj_scene3d_widgets/FixedFrameMemory.h"
 #include "pj_scene3d_widgets/Scene3DDockWidget.h"
+#include "pj_scene3d_widgets/scene_view_widget.h"
 #include "pj_scene3d_widgets/layout_resources.h"
 #endif
 #include "pj_scene_common/scene_dock_widget.h"
@@ -2142,6 +2143,20 @@ EmbeddedViewHost MainWindow::makeEmbeddedViewHost() {
     embedded_scene_views_.append(view);
     frameDroppedScene3dContent(widget);
     return view;
+  };
+  host.configure = [](QWidget* embedded) {
+#ifdef PJ_WITH_SCENE3D
+    auto* scene = qobject_cast<Scene3DDockWidget*>(embedded);
+    if (scene == nullptr || scene->sceneView() == nullptr) {
+      return;
+    }
+    scene->setFixedFrame(u"flight_enu"_s);
+    scene->setFollowFrame(u"aircraft_body"_s);
+    scene->sceneView()->setCameraModel(pj::scene3d::SceneViewWidget::CameraModel::kOrbit);
+    scene->recenterOnFollowFrame();
+#else
+    (void)embedded;
+#endif
   };
   // Every toolbox panel is torn down before the window resets the controller.
   PluginSceneViewsController& scene_views = plugin_plot_tabs_->sceneViews();

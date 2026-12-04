@@ -490,6 +490,11 @@ if(PJ_BUILD_AIRCRAFT_KNOWLEDGE AND PJ4_BUILD_APP AND NOT EMSCRIPTEN)
     add_subdirectory(extensions/aircraft_knowledge)
 endif()
 
+option(PJ_BUILD_AIRCRAFT_FLIGHT_REPLAY "Build the native aircraft flight replay extension" ON)
+if(PJ_BUILD_AIRCRAFT_FLIGHT_REPLAY AND PJ4_BUILD_APP AND NOT EMSCRIPTEN)
+    add_subdirectory(extensions/aircraft_flight_replay)
+endif()
+
 # External GPL render helper (separate executable; PlotJuggler links none of it).
 # Opt-in (PJ_BUILD_RASTER_HELPER, off by default) and only when the vendored
 # engine source is present.

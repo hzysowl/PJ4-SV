@@ -1557,6 +1557,9 @@ void applyEmbeddedView(
     }
     embedded->setObjectName(QLatin1String(kEmbeddedViewName));
     ensureFlushFrameLayout(frame)->addWidget(embedded);
+    if (host.configure) {
+      host.configure(embedded);
+    }
   }
 
   SceneTopicKeys attached = sceneKeys(frame, kSceneAttachedProp);

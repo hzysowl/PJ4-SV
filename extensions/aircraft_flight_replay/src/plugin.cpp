@@ -1,0 +1,315 @@
+#include "replay.hpp"
+#include "replay_ui.hpp"
+#include "replay_manifest.hpp"
+#include <pj_base/sdk/toolbox_plugin_base.hpp>
+#include <pj_plugins/sdk/dialog_plugin_typed.hpp>
+#include <pj_plugins/sdk/widget_data.hpp>
+#include <algorithm>
+#include <array>
+#include <fstream>
+#include <limits>
+#include <map>
+#include <optional>
+#include <stdexcept>
+
+namespace {
+using flight::Json;
+template<typename R> void check(const R& result){if(!result)throw std::runtime_error(std::string(result.error()));}
+
+class Dialog : public PJ::DialogPluginTyped {
+public:
+  std::function<void()> refresh,list,generate;
+  std::vector<std::pair<PJ::DatasetId,std::string>> datasets;
+  std::string path,status,fields;
+  flight::BuildOptions options;
+  flight::Json last_profile=flight::Json::object();
+  std::vector<std::string> preview_topics;
+  std::string preview_dataset;
+  int selected=-1;
+  void invoke(const std::function<void()>& fn) {try{if(fn)fn();}catch(const std::exception& e){status="处理失败 / "+std::string(e.what());}}
+  std::string manifest() const override{return kReplayManifest;}
+  std::string ui_content() const override{return kReplayUi;}
+  std::string widget_data() override {
+    std::vector<std::string> names;
+    for(auto& [id,name]:datasets)names.push_back(name+" ["+std::to_string(id)+"]");
+    PJ::WidgetData w;
+    w.setItems("dataset",names).setCurrentIndex("dataset",selected).setText("profile",path)
+      .setItems("aircraftType",{"自动识别","固定翼","多旋翼","垂起"})
+      .setCurrentIndex("aircraftType",options.aircraft_type=="fixed_wing"?1:options.aircraft_type=="multirotor"?2:
+        options.aircraft_type=="vtol"?3:0)
+      .setItems("surfaceSource",{"反馈舵角","指令舵角"})
+      .setCurrentIndex("surfaceSource",options.surface_source=="command"?1:0)
+      .setItems("statusPlane",{"相机正投影","地面","两者"})
+      .setCurrentIndex("statusPlane",options.status_plane=="ground"?1:options.status_plane=="both"?2:0)
+      .setValue("modelScale",options.model_scale)
+      .setChecked("showParts",options.show_parts).setChecked("showRpm",options.show_rpm)
+      .setChecked("showVoltage",options.show_voltage).setChecked("showTemperature",options.show_temperature)
+      .setChecked("showCommand",options.show_command).setChecked("showFeedback",options.show_feedback)
+      .setChecked("showState",options.show_state).setPlainText("fields",fields).setText("status",status)
+      .setEnabled("generate",selected>=0)
+      .setFilePicker("browse","选择配置","JSON (*.json)","选择字段和场地配置")
+      .setSaveFilePicker("saveProfile","保存当前映射","JSON (*.json)","保存自动映射配置","json");
+    if(preview_topics.empty()) {
+      w.clearSceneView("scenePreview");
+    } else {
+      std::vector<PJ::SceneTopic> topics;
+      for(const auto& topic:preview_topics)topics.push_back({topic,preview_dataset});
+      w.setSceneView("scenePreview",PJ::SceneView{"3d",std::move(topics)});
+    }
+    return w.toJson();
+  }
+  bool onTextChanged(std::string_view n,std::string_view v) override {
+    if(n!="profile"||path==v)return false;
+    path=v;return true;
+  }
+  bool onFileSelected(std::string_view n,std::string_view v) override {
+    if(v.empty())return false;
+    if(n=="browse") {path=v;return true;}
+    if(n!="saveProfile")return false;
+    invoke([this,value=std::string(v)] {
+      flight::require(!last_profile.empty(),"请先生成一次回放映射，再保存 JSON。");
+      std::ofstream out(std::filesystem::u8path(value),std::ios::binary|std::ios::trunc);
+      flight::require(out.good(),"无法写入配置文件："+value);
+      out<<last_profile.dump(2)<<"\n";
+      flight::require(out.good(),"写入配置文件失败："+value);
+      path=value;
+      status="已保存自动映射配置："+value;
+    });
+    return true;
+  }
+  bool onIndexChanged(std::string_view n,int i) override {
+    if(n=="dataset") {
+      if(i==selected||i<0||size_t(i)>=datasets.size())return false;
+      selected=i;invoke(list);return true;
+    }
+    if(n=="aircraftType") {
+      static constexpr std::array<std::string_view,4> values={"auto","fixed_wing","multirotor","vtol"};
+      if(i<0||size_t(i)>=values.size()||options.aircraft_type==values[i])return false;
+      options.aircraft_type=values[i];return true;
+    }
+    if(n=="surfaceSource") {
+      const std::string value=i==1?"command":"feedback";
+      if((i!=0&&i!=1)||options.surface_source==value)return false;
+      options.surface_source=value;return true;
+    }
+    if(n=="statusPlane") {
+      static constexpr std::array<std::string_view,3> values={"camera","ground","both"};
+      if(i<0||size_t(i)>=values.size()||options.status_plane==values[i])return false;
+      options.status_plane=values[i];return true;
+    }
+    return false;
+  }
+  bool onValueChanged(std::string_view n,double value) override {
+    if(n!="modelScale"||options.model_scale==value)return false;
+    options.model_scale=value;return true;
+  }
+  bool onToggled(std::string_view n,bool checked) override {
+    if(n=="showParts")options.show_parts=checked;
+    else if(n=="showRpm")options.show_rpm=checked;
+    else if(n=="showVoltage")options.show_voltage=checked;
+    else if(n=="showTemperature")options.show_temperature=checked;
+    else if(n=="showCommand")options.show_command=checked;
+    else if(n=="showFeedback")options.show_feedback=checked;
+    else if(n=="showState")options.show_state=checked;
+    return true;
+  }
+  bool onClicked(std::string_view n) override{
+    if(n=="refresh")invoke(refresh);
+    else if(n=="generate")invoke(generate);
+    else if(n=="clearProfile") {path.clear();status="已切换为自动映射；生成时将从当前日志字段识别数据源和机型。";}
+    else return false;
+    return true;
+  }
+};
+
+using Fields=std::map<std::string,PJ::sdk::FieldHandle>;
+Fields fieldsFor(const PJ::sdk::CatalogSnapshot& cat,PJ::DatasetId id) {
+  Fields fields;auto all=cat.fields();
+  for(auto& topic:cat.topics()) if(topic.source.id==id) {
+    for(uint32_t i=topic.first_field;i<topic.first_field+topic.field_count;++i){
+      auto& f=all[i];auto key=std::string(PJ::sdk::toStringView(topic.name))+"/"+std::string(PJ::sdk::toStringView(f.name));
+      flight::require(fields.emplace(key,f.handle).second,"Ambiguous field path: "+key);
+    }
+  }
+  return fields;
+}
+flight::Series column(const PJ::sdk::ToolboxHostView& host,PJ::sdk::FieldHandle field,const std::string& key) {
+  PJ::sdk::ArrowSchemaHolder schema;PJ::sdk::ArrowArrayHolder array;
+  check(host.readSeriesArrow(field,schema.out(),array.out()));
+  auto raw=array.get();auto desc=schema.get();
+  flight::require(raw && desc && raw->n_children==2 && desc->n_children==2,"Invalid Arrow series: "+key);
+  auto* time=raw->children[0];auto* val=raw->children[1];
+  flight::require(time && val && time->length==val->length && desc->children[1] && desc->children[1]->format,"Invalid columns: "+key);
+  flight::Series out;
+  if(!time->length)return out;
+  flight::require(time->buffers && val->buffers && time->n_buffers>=2 && val->n_buffers>=2 &&
+                  time->buffers[1] && val->buffers[1],"Missing Arrow buffers: "+key);
+  const auto ts=static_cast<const int64_t*>(time->buffers[1])+time->offset;
+  const auto* valid=static_cast<const uint8_t*>(val->buffers[0]);
+  const void* data=val->buffers[1];std::string_view format=desc->children[1]->format;
+  out.reserve(time->length);
+  auto copy=[&](auto sample){
+    for(int64_t i=0;i<time->length;++i){
+      auto j=i+val->offset;bool known=!valid||((valid[j/8]>>(j%8))&1);
+      out.push_back({ts[i],known?double(sample(j)):std::numeric_limits<double>::quiet_NaN()});
+    }
+  };
+  auto numeric=[&]<typename T>(){auto ptr=static_cast<const T*>(data);copy([ptr](auto j){return ptr[j];});};
+  if(format=="g")numeric.template operator()<double>();else if(format=="f")numeric.template operator()<float>();
+  else if(format=="c")numeric.template operator()<int8_t>();else if(format=="C")numeric.template operator()<uint8_t>();
+  else if(format=="s")numeric.template operator()<int16_t>();else if(format=="S")numeric.template operator()<uint16_t>();
+  else if(format=="i")numeric.template operator()<int32_t>();else if(format=="I")numeric.template operator()<uint32_t>();
+  else if(format=="l")numeric.template operator()<int64_t>();else if(format=="L")numeric.template operator()<uint64_t>();
+  else if(format=="b"){auto bits=static_cast<const uint8_t*>(data);copy([bits](auto j){return (bits[j/8]>>(j%8))&1;});}
+  else throw std::runtime_error("Expected numeric or bool field: "+key);
+  return out;
+}
+std::string fingerprint(const flight::Build& b) {
+  uint64_t h=14695981039346656037ULL;
+  auto byte=[&](uint8_t x){h=(h^x)*1099511628211ULL;};
+  auto integer=[&](uint64_t v){for(int i=0;i<8;++i){byte(static_cast<uint8_t>(v));v>>=8;}};
+  for(auto& l:b.layers){
+    integer(l.name.size());for(char c:l.name)byte(c);
+    integer(l.type.size());for(char c:l.type)byte(c);
+    integer(l.entries.size());for(auto& e:l.entries){integer(e.t);integer(e.bytes.size());for(auto c:e.bytes)byte(c);}
+  }
+  return std::to_string(h);
+}
+class Toolbox : public PJ::ToolboxPluginBase {
+  Dialog d_;
+  PJ::DatasetId id() const {
+    flight::require(d_.selected>=0 && size_t(d_.selected)<d_.datasets.size(),"Choose a loaded flight dataset.");
+    return d_.datasets[d_.selected].first;
+  }
+  void list() {
+    d_.fields.clear();if(d_.selected<0)return;
+    auto catalog=toolboxHost().catalogSnapshot();check(catalog);
+    for(auto& [key,f]:fieldsFor(*catalog,id())) d_.fields+=key+"\n";
+  }
+  void refresh() {
+    std::optional<PJ::DatasetId> previous;
+    if(d_.selected>=0)previous=id();
+    auto catalog=toolboxHost().catalogSnapshot();check(catalog);d_.datasets.clear();d_.selected=-1;
+    for(auto& ds:catalog->dataSources()){
+      if(previous && ds.handle.id==*previous)d_.selected=int(d_.datasets.size());
+      d_.datasets.emplace_back(ds.handle.id,std::string(PJ::sdk::toStringView(ds.name)));
+    }
+    if(d_.selected<0&&!d_.datasets.empty())d_.selected=0;
+    d_.status=d_.selected<0?"请先用 PJ4 导入日志。":"选择与本架次匹配的配置。";list();
+  }
+  size_t publish(PJ::DatasetId dataset,const std::string& name,const flight::Build& b) {
+    auto reader=objectReadHost();flight::require(reader!=nullptr,"Host has no object read service");
+    const auto digest=fingerprint(b);std::vector<size_t> prefix;
+    for(const auto& layer:b.layers) {
+      size_t n=0;auto h=reader->lookupTopicOnDataset(dataset,name+"/"+layer.name);
+      if(h){
+        auto meta=Json::parse(reader->topicMetadata(*h),nullptr,false);
+        flight::require(meta.is_object() && meta.value("flight_replay_id",std::string{})==digest,
+                        "Existing result differs. Use a new namespace or reload this dataset.");
+        n=reader->entryCount(*h);flight::require(n<=layer.entries.size(),"Unexpected existing entries");
+        if(n){
+          const auto& e=layer.entries[n-1];PJ::Timestamp stamp{};
+          auto got=reader->readLatestAt(*h,e.t,&stamp);check(got);auto bytes=got->view();
+          flight::require(stamp==e.t && bytes.size()==e.bytes.size() &&
+            std::equal(e.bytes.begin(),e.bytes.end(),bytes.data()),"Existing layer prefix does not match");
+        }
+      }
+      prefix.push_back(n);
+    }
+    size_t added=0;
+    for(size_t i=0;i<b.layers.size();++i) {
+      const auto& l=b.layers[i];if(prefix[i]==l.entries.size())continue;
+      auto path=name+"/"+l.name;auto h=reader->lookupTopicOnDataset(dataset,path);
+      if(!h){
+        Json meta={{"builtin_object_type",l.type},{"flight_replay_id",digest}};
+        if(l.type=="kSceneEntities")meta["pj_snapshot"]="true";
+        auto created=toolboxHost().registerObjectTopicOnDataset(dataset,path,meta.dump());check(created);h=*created;
+      }
+      for(size_t j=prefix[i];j<l.entries.size();++j){
+        const auto& e=l.entries[j];check(toolboxHost().pushOwnedObject(*h,e.t,{e.bytes.data(),e.bytes.size()}));++added;
+      }
+    }
+    return added;
+  }
+  void generate() {
+    const auto dataset=id();auto cat=toolboxHost().catalogSnapshot();check(cat);auto fields=fieldsFor(*cat,dataset);
+    flight::require(!fields.empty(),"No numeric catalog for this dataset. Refresh.");
+    std::vector<std::string> field_names;
+    field_names.reserve(fields.size());
+    for(const auto& [key,handle]:fields) {(void)handle;field_names.push_back(key);}
+    std::filesystem::path profile_path;
+    Json cfg;
+    std::string map_summary;
+    if(d_.path.empty()) {
+      auto mapped=flight::autoMap(Json{{"namespace","flight_replay_auto"},{"aircraft_type","auto"}},
+                                  field_names,d_.options.aircraft_type);
+      cfg=std::move(mapped.profile);
+      map_summary="自动映射："+mapped.source_format+"，匹配 "+std::to_string(mapped.matches.size())+
+                  " 项，需人工核验 "+std::to_string(mapped.manual.size())+" 项。";
+    } else {
+      profile_path=std::filesystem::u8path(d_.path);
+      cfg=flight::loadJson(profile_path);
+      map_summary="载入配置："+cfg.value("source_format",std::string("unknown"))+"。";
+    }
+    d_.last_profile=cfg;
+    auto name=cfg.value("namespace",std::string("flight_replay"));
+    flight::require(!name.empty() && name.size()<=80 && name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")==std::string::npos,"Invalid topic namespace");
+    auto b=flight::prepare(cfg,profile_path.empty()?std::filesystem::path{}:profile_path.parent_path(),[&](const std::string& key){
+      auto f=fields.find(key);flight::require(f!=fields.end(),"Field missing from the selected dataset: "+key);
+      return column(toolboxHost(),f->second,key);
+    },d_.options);
+    d_.preview_topics.clear();
+    d_.preview_dataset=d_.datasets[d_.selected].second;
+    for(const auto& layer:b.layers)d_.preview_topics.push_back(name+"/"+layer.name);
+    size_t added=0;
+    try{added=publish(dataset,name,b);}catch(...){if(runtimeHostBound()) runtimeHost().notifyDataChanged();throw;}
+    if(added && runtimeHostBound()) runtimeHost().notifyDataChanged();
+    d_.status=map_summary+" 位置帧 "+std::to_string(b.positions)+"，含姿态帧 "+std::to_string(b.attitudes)+
+      "，图层 "+std::to_string(b.layers.size())+"，新增对象 "+std::to_string(added)+
+      "。三维预览已绑定到 "+name+"，固定坐标系为 flight_enu。";
+    if(!b.warnings.empty()) {
+      std::string missing;
+      for(size_t i=0;i<b.warnings.size() && i<6;++i) missing+=(i?", ":"")+b.warnings[i];
+      d_.status+=" 未映射字段：" + missing;
+      if(b.warnings.size()>6) d_.status+=" 等 "+std::to_string(b.warnings.size())+" 项";
+    }
+  }
+public:
+  Toolbox(){d_.refresh=[this]{refresh();};d_.list=[this]{list();};d_.generate=[this]{generate();};}
+  uint64_t capabilities() const override{return PJ::kToolboxCapabilityHasDialog|PJ::kToolboxCapabilityNonModalDialog;}
+  PJ_borrowed_dialog_t getDialog() override{d_.invoke(d_.refresh);return PJ::borrowDialog(d_);}
+  std::string saveConfig() const override {
+    return Json{{"profile",d_.path},{"options",{
+      {"show_parts",d_.options.show_parts},{"show_rpm",d_.options.show_rpm},
+      {"show_voltage",d_.options.show_voltage},{"show_temperature",d_.options.show_temperature},
+      {"show_command",d_.options.show_command},{"show_feedback",d_.options.show_feedback},
+      {"show_state",d_.options.show_state},{"aircraft_type",d_.options.aircraft_type},
+      {"surface_source",d_.options.surface_source},{"status_plane",d_.options.status_plane},
+      {"model_scale",d_.options.model_scale}}}}.dump();
+  }
+  PJ::Status loadConfig(std::string_view s) override{
+    if(s.empty())return PJ::okStatus();
+    auto j=Json::parse(s,nullptr,false);
+    if(!j.is_object()||(j.contains("profile")&&!j["profile"].is_string()))return PJ::unexpected("Invalid replay configuration");
+    d_.path=j.value("profile",std::string{});
+    if(j.contains("options")) {
+      const auto& o=j.at("options");
+      if(!o.is_object())return PJ::unexpected("Invalid replay display options");
+      d_.options.show_parts=o.value("show_parts",d_.options.show_parts);
+      d_.options.show_rpm=o.value("show_rpm",d_.options.show_rpm);
+      d_.options.show_voltage=o.value("show_voltage",d_.options.show_voltage);
+      d_.options.show_temperature=o.value("show_temperature",d_.options.show_temperature);
+      d_.options.show_command=o.value("show_command",d_.options.show_command);
+      d_.options.show_feedback=o.value("show_feedback",d_.options.show_feedback);
+      d_.options.show_state=o.value("show_state",d_.options.show_state);
+      d_.options.aircraft_type=o.value("aircraft_type",d_.options.aircraft_type);
+      d_.options.surface_source=o.value("surface_source",d_.options.surface_source);
+      d_.options.status_plane=o.value("status_plane",d_.options.status_plane);
+      d_.options.model_scale=o.value("model_scale",d_.options.model_scale);
+    }
+    return PJ::okStatus();
+  }
+};
+}
+PJ_TOOLBOX_PLUGIN(Toolbox,kReplayManifest)
+PJ_DIALOG_PLUGIN(Dialog,kReplayManifest)

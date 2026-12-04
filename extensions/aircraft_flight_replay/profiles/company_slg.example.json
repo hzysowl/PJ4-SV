@@ -1,0 +1,22 @@
+{
+  "namespace": "flight_replay",
+  "display_hz": 10,
+  "max_gap_s": 0.6,
+  "wingspan_m": 2,
+  "position": {
+    "frame": "enu",
+    "fields": [
+      "<已核实的东向米字段>",
+      "<北向米字段>",
+      "<本地向上米字段>"
+    ]
+  },
+  "attitude": {
+    "frame": "frd_ned_rpy_deg",
+    "fields": [
+      "<横滚角>",
+      "<俯仰角>",
+      "<航向角>"
+    ]
+  }
+}

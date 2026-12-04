@@ -1,0 +1,152 @@
+{
+  "frame": "flight_enu",
+  "parts": [
+    {
+      "part_id": "base_link",
+      "name": "机身",
+      "model_links": {
+        "urdf": "base_link",
+        "sdf": "base_link",
+        "mjcf_body": "base_link"
+      },
+      "color": [
+        0.5,
+        0.6,
+        0.68
+      ],
+      "metrics": []
+    },
+    {
+      "part_id": "motor_1",
+      "name": "推进电机",
+      "model_links": {
+        "urdf": "motor_1",
+        "sdf": "motor_1",
+        "mjcf_body": "motor_1"
+      },
+      "color": [
+        0.1,
+        0.6,
+        0.62
+      ],
+      "metrics": [
+        {
+          "id": "rpm",
+          "name": "电机转速",
+          "short": "RPM",
+          "source": "esc_1_rpm",
+          "unit": "rpm",
+          "role": "feedback",
+          "anchor_m": [
+            0.01,
+            0.03,
+            0.23
+          ],
+          "max_age_s": 0.25
+        },
+        {
+          "id": "temp",
+          "name": "电调温度",
+          "short": "ESC",
+          "source": "esc_1_temp_c",
+          "unit": "C",
+          "role": "feedback",
+          "anchor_m": [
+            0.01,
+            0.03,
+            0.15
+          ],
+          "max_age_s": 0.25
+        }
+      ]
+    },
+    {
+      "part_id": "battery_1",
+      "name": "电池",
+      "model_links": {
+        "urdf": "battery_1",
+        "sdf": "battery_1",
+        "mjcf_body": "battery_1"
+      },
+      "color": [
+        0.91,
+        0.6,
+        0.2
+      ],
+      "metrics": [
+        {
+          "id": "voltage",
+          "name": "电池电压",
+          "short": "BAT V",
+          "source": "battery_volt_v",
+          "unit": "V",
+          "role": "feedback",
+          "anchor_m": [
+            0.01,
+            -0.08,
+            -0.15
+          ],
+          "max_age_s": 0.25
+        },
+        {
+          "id": "current",
+          "name": "电池电流",
+          "short": "BAT I",
+          "source": "battery_current_a",
+          "unit": "A",
+          "role": "feedback",
+          "anchor_m": [
+            0.01,
+            -0.08,
+            -0.23
+          ],
+          "max_age_s": 0.25
+        }
+      ]
+    },
+    {
+      "part_id": "elevator",
+      "name": "升降舵",
+      "model_links": {
+        "urdf": "elevator",
+        "sdf": "elevator",
+        "mjcf_body": "elevator"
+      },
+      "color": [
+        0.69,
+        0.38,
+        0.65
+      ],
+      "metrics": [
+        {
+          "id": "command",
+          "name": "指令舵角",
+          "short": "ELEV CMD",
+          "source": "elevator_command_deg",
+          "unit": "deg",
+          "role": "command",
+          "anchor_m": [
+            -0.03,
+            0.03,
+            0.19
+          ],
+          "max_age_s": 0.25
+        },
+        {
+          "id": "feedback",
+          "name": "反馈舵角",
+          "short": "ELEV FB",
+          "source": "elevator_feedback_deg",
+          "unit": "deg",
+          "role": "feedback",
+          "anchor_m": [
+            -0.03,
+            0.03,
+            0.11
+          ],
+          "max_age_s": 0.25
+        }
+      ]
+    }
+  ]
+}

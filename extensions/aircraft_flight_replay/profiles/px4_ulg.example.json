@@ -1,0 +1,31 @@
+{
+  "namespace": "flight_replay",
+  "display_hz": 10,
+  "max_gap_s": 0.6,
+  "wingspan_m": 2,
+  "position": {
+    "frame": "ned",
+    "fields": [
+      "vehicle_local_position/x",
+      "vehicle_local_position/y",
+      "vehicle_local_position/z"
+    ],
+    "valid_fields": [
+      "vehicle_local_position/xy_valid",
+      "vehicle_local_position/z_valid"
+    ],
+    "constant_fields": [
+      "vehicle_local_position/xy_reset_counter",
+      "vehicle_local_position/z_reset_counter"
+    ]
+  },
+  "attitude": {
+    "frame": "frd_ned_wxyz",
+    "fields": [
+      "vehicle_attitude/q.00",
+      "vehicle_attitude/q.01",
+      "vehicle_attitude/q.02",
+      "vehicle_attitude/q.03"
+    ]
+  }
+}

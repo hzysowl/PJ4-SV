@@ -1,0 +1,15 @@
+{
+  "id": "toolbox-aircraft-flight-replay",
+  "name": "Aircraft Flight Replay",
+  "version": "0.1.0",
+  "description": "Offline aircraft replay layers on a selected flight dataset.",
+  "category": "toolbox",
+  "tags": [
+    "flight",
+    "replay",
+    "scene3d"
+  ],
+  "min_sdk_required": "1.2.0",
+  "min_plotjuggler_version": "4.2.1",
+  "author": "Flight Replay Project"
+}

@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>AircraftFlightReplay</class>
+ <widget class="QWidget" name="AircraftFlightReplay">
+  <property name="windowTitle"><string>&#x98DE;&#x673A;&#x4E09;&#x7EF4;&#x56DE;&#x653E;</string></property>
+  <layout class="QVBoxLayout" name="mainLayout">
+   <item><widget class="QGroupBox" name="datasetGroup">
+    <property name="title"><string>&#x65E5;&#x5FD7;&#x6570;&#x636E;&#x96C6;</string></property>
+    <layout class="QHBoxLayout" name="datasetLayout">
+     <item><widget class="QComboBox" name="dataset"/></item>
+     <item><widget class="QPushButton" name="refresh"><property name="text"><string>&#x5237;&#x65B0;&#x6570;&#x636E;&#x96C6;&#x4E0E;&#x5B57;&#x6BB5;</string></property></widget></item>
+    </layout>
+   </widget></item>
+   <item><widget class="QGroupBox" name="profileGroup">
+    <property name="title"><string>&#x81EA;&#x52A8;&#x6620;&#x5C04;&#x914D;&#x7F6E;</string></property>
+    <layout class="QGridLayout" name="profileLayout">
+     <item row="0" column="0" colspan="3"><widget class="QLineEdit" name="profile"><property name="placeholderText"><string>&#x7559;&#x7A7A;&#x65F6;&#x81EA;&#x52A8;&#x8BC6;&#x522B;&#x65E5;&#x5FD7;&#x5B57;&#x6BB5;&#xFF1B;&#x4E5F;&#x53EF;&#x9009;&#x62E9;&#x73B0;&#x6709; JSON &#x914D;&#x7F6E;</string></property></widget></item>
+     <item row="1" column="0"><widget class="QPushButton" name="browse"><property name="text"><string>&#x9009;&#x62E9; JSON &#x914D;&#x7F6E;</string></property></widget></item>
+     <item row="1" column="1"><widget class="QPushButton" name="clearProfile"><property name="text"><string>&#x4F7F;&#x7528;&#x81EA;&#x52A8;&#x6620;&#x5C04;</string></property></widget></item>
+     <item row="1" column="2"><widget class="QPushButton" name="saveProfile"><property name="text"><string>&#x4FDD;&#x5B58;&#x5F53;&#x524D;&#x6620;&#x5C04;</string></property></widget></item>
+    </layout>
+   </widget></item>
+   <item><widget class="QGroupBox" name="mappingGroup">
+    <property name="title"><string>&#x673A;&#x578B;&#x4E0E;&#x663E;&#x793A;</string></property>
+    <layout class="QGridLayout" name="mappingLayout">
+     <item row="0" column="0"><widget class="QLabel" name="aircraftTypeLabel"><property name="text"><string>&#x673A;&#x578B;</string></property></widget></item>
+     <item row="0" column="1"><widget class="QComboBox" name="aircraftType"/></item>
+     <item row="0" column="2"><widget class="QLabel" name="surfaceSourceLabel"><property name="text"><string>&#x8235;&#x9762;&#x6570;&#x636E;&#x6E90;</string></property></widget></item>
+     <item row="0" column="3"><widget class="QComboBox" name="surfaceSource"/></item>
+     <item row="1" column="0"><widget class="QLabel" name="statusPlaneLabel"><property name="text"><string>&#x72B6;&#x6001;&#x6587;&#x5B57;</string></property></widget></item>
+     <item row="1" column="1"><widget class="QComboBox" name="statusPlane"/></item>
+     <item row="1" column="2"><widget class="QLabel" name="modelScaleLabel"><property name="text"><string>&#x6A21;&#x578B;&#x5927;&#x5C0F;</string></property></widget></item>
+     <item row="1" column="3"><widget class="QDoubleSpinBox" name="modelScale">
+      <property name="decimals"><number>2</number></property>
+      <property name="minimum"><double>0.100000000000000</double></property>
+      <property name="maximum"><double>20.000000000000000</double></property>
+      <property name="singleStep"><double>0.250000000000000</double></property>
+      <property name="value"><double>1.000000000000000</double></property>
+     </widget></item>
+     <item row="2" column="0"><widget class="QCheckBox" name="showParts"><property name="text"><string>&#x90E8;&#x4EF6;&#x5916;&#x5F62;</string></property><property name="checked"><bool>true</bool></property></widget></item>
+     <item row="2" column="1"><widget class="QCheckBox" name="showRpm"><property name="text"><string>&#x8F6C;&#x901F;&#xFF08;&#x7535;&#x673A;&#xFF09;</string></property><property name="checked"><bool>true</bool></property></widget></item>
+     <item row="2" column="2"><widget class="QCheckBox" name="showVoltage"><property name="text"><string>&#x7535;&#x538B;/&#x7535;&#x6D41;</string></property><property name="checked"><bool>true</bool></property></widget></item>
+     <item row="2" column="3"><widget class="QCheckBox" name="showTemperature"><property name="text"><string>&#x6E29;&#x5EA6;</string></property><property name="checked"><bool>true</bool></property></widget></item>
+     <item row="3" column="0"><widget class="QCheckBox" name="showCommand"><property name="text"><string>&#x6307;&#x4EE4;&#x8235;&#x89D2;</string></property><property name="checked"><bool>true</bool></property></widget></item>
+     <item row="3" column="1"><widget class="QCheckBox" name="showFeedback"><property name="text"><string>&#x53CD;&#x9988;&#x8235;&#x89D2;</string></property><property name="checked"><bool>true</bool></property></widget></item>
+     <item row="3" column="2"><widget class="QCheckBox" name="showState"><property name="text"><string>&#x98DE;&#x884C;&#x72B6;&#x6001;&#x6587;&#x5B57;</string></property><property name="checked"><bool>true</bool></property></widget></item>
+    </layout>
+   </widget></item>
+   <item><layout class="QHBoxLayout" name="actionLayout">
+    <item><widget class="QPushButton" name="generate"><property name="text"><string>&#x751F;&#x6210;/&#x66F4;&#x65B0;&#x4E09;&#x7EF4;&#x56DE;&#x653E;</string></property></widget></item>
+   </layout></item>
+   <item><widget class="QFrame" name="scenePreview">
+    <property name="minimumSize"><size><width>0</width><height>240</height></size></property>
+    <property name="frameShape"><enum>QFrame::StyledPanel</enum></property>
+   </widget></item>
+   <item><widget class="QLabel" name="status">
+    <property name="textInteractionFlags"><set>Qt::TextSelectableByMouse</set></property>
+    <property name="wordWrap"><bool>true</bool></property>
+   </widget></item>
+   <item><widget class="QGroupBox" name="fieldsGroup">
+    <property name="title"><string>&#x5F53;&#x524D;&#x6570;&#x636E;&#x96C6;&#x5B57;&#x6BB5;&#x8DEF;&#x5F84;</string></property>
+    <layout class="QVBoxLayout" name="fieldsLayout">
+     <item><widget class="QPlainTextEdit" name="fields">
+      <property name="minimumSize"><size><width>0</width><height>120</height></size></property>
+      <property name="readOnly"><bool>true</bool></property>
+     </widget></item>
+    </layout>
+   </widget></item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

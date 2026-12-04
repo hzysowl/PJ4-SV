@@ -12,8 +12,8 @@ namespace PJ {
 
 /// Host-side factory for the views a plugin panel embeds in one of its QFrames (WidgetData::setSceneView). The
 /// dialog host links no scene library: it creates, feeds topics to and deletes an opaque QWidget the application
-/// builds. All three callbacks must be set (`operator bool`); every call is on the main thread, while widget data
-/// is being applied.
+/// builds. The three lifecycle callbacks must be set (`operator bool`); every call is on the main thread, while
+/// widget data is being applied.
 struct EmbeddedViewHost {
   /// Builds a view of `kind` ("3d" / "2d") as a child of `parent` (the frame, which owns it). Null: this host
   /// cannot show that kind.
@@ -23,6 +23,9 @@ struct EmbeddedViewHost {
   std::function<bool(QWidget* view, const QString& topic, const QString& dataset, std::string* error)> attach = {};
   /// Undoes a successful attach; never called for a topic whose attach failed.
   std::function<void(QWidget* view, const QString& topic, const QString& dataset)> detach = {};
+  /// Optional one-time setup after create() and before the first attach. The flight replay host uses it to select
+  /// the aircraft-centred camera without making every embedded-view user depend on scene-specific configuration.
+  std::function<void(QWidget* view)> configure = {};
 
   explicit operator bool() const {
     return static_cast<bool>(create) && static_cast<bool>(attach) && static_cast<bool>(detach);

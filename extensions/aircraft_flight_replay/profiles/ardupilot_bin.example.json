@@ -1,0 +1,34 @@
+{
+  "namespace": "flight_replay",
+  "display_hz": 10,
+  "max_gap_s": 0.6,
+  "wingspan_m": 2,
+  "origin": {
+    "lat_deg": null,
+    "lon_deg": null,
+    "height_m": null,
+    "datum": "msl",
+    "vertical_datum": "填写已核实的高程基准"
+  },
+  "position": {
+    "frame": "geo_msl",
+    "fields": [
+      "POS/Lat",
+      "POS/Lng",
+      "POS/Alt"
+    ],
+    "scale": [
+      1,
+      1,
+      1
+    ]
+  },
+  "attitude": {
+    "frame": "frd_ned_rpy_deg",
+    "fields": [
+      "ATT/Roll",
+      "ATT/Pitch",
+      "ATT/Yaw"
+    ]
+  }
+}

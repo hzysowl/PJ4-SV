@@ -1,0 +1,61 @@
+{
+  "namespace": "flight_replay_apm_vtol",
+  "display_hz": 10,
+  "max_gap_s": 0.6,
+  "wingspan_m": 3.5,
+  "origin": {
+    "lat_deg": 36.1766546,
+    "lon_deg": 114.4035351,
+    "height_m": 69.29,
+    "datum": "msl",
+    "vertical_datum": "ArduPilot ORGN Type 0 AMSL"
+  },
+  "position": {
+    "frame": "geo_msl",
+    "fields": [
+      "APM/POS/Lat",
+      "APM/POS/Lng",
+      "APM/POS/Alt"
+    ]
+  },
+  "attitude": {
+    "frame": "frd_ned_rpy_deg",
+    "fields": [
+      "APM/ATT/Roll",
+      "APM/ATT/Pitch",
+      "APM/ATT/Yaw"
+    ]
+  },
+  "target": {
+    "kind": "active_waypoint",
+    "frame": "geo_msl",
+    "fields": [
+      "APM/NTUN/TLat",
+      "APM/NTUN/TLng",
+      "APM/NTUN/TAW"
+    ],
+    "max_age_s": 0.5
+  },
+  "state": [
+    {
+      "label": "BAT V",
+      "field": "APM/BAT/#0/Volt",
+      "unit": "V"
+    },
+    {
+      "label": "BAT I",
+      "field": "APM/BAT/#0/Curr",
+      "unit": "A"
+    },
+    {
+      "label": "VTOL ALT",
+      "field": "APM/QTUN/Alt",
+      "unit": "m"
+    },
+    {
+      "label": "VTOL TRN",
+      "field": "APM/QTUN/Trn",
+      "unit": ""
+    }
+  ]
+}
