@@ -9,6 +9,7 @@
 #include <QTemporaryDir>
 #include <algorithm>
 #include <cstring>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -232,11 +233,41 @@ TEST(ApmBinLogTest, DecodesMessagesParametersStatusTextAndEvents) {
   EXPECT_EQ(markers.markers.markers.front().kind, PJ::sdk::MarkerKind::kRegion);
   EXPECT_EQ(markers.markers.markers[2].kind, PJ::sdk::MarkerKind::kEvent);
   EXPECT_EQ(markers.markers.markers[2].t_start, 0);
+  ASSERT_EQ(markers.counts.events + markers.counts.warnings + markers.counts.errors, 3U);
+  std::set<std::string> event_keys;
+  for (const auto& marker : markers.markers.markers) {
+    if (marker.kind != PJ::sdk::MarkerKind::kEvent) {
+      continue;
+    }
+    const auto key = std::ranges::find_if(
+        marker.metadata, [](const auto& property) { return property.key == "event_key"; });
+    ASSERT_NE(key, marker.metadata.end());
+    EXPECT_FALSE(key->value.empty());
+    EXPECT_TRUE(event_keys.insert(key->value).second) << key->value;
+  }
+  EXPECT_EQ(event_keys.size(), 3U);
 
   const std::vector<uint8_t> payload = PJ::serializePlotMarkers(markers.markers);
   const auto decoded = PJ::deserializePlotMarkers(payload.data(), payload.size());
   ASSERT_TRUE(decoded.has_value());
   EXPECT_EQ(decoded->markers.size(), markers.markers.markers.size());
+  EXPECT_EQ(decoded->markers[2].metadata, markers.markers.markers[2].metadata);
+  const pj_app::apbin::MarkerBuildResult rebuilt = pj_app::apbin::buildApmPlotMarkers(log, options, shift_ns);
+  ASSERT_EQ(rebuilt.markers.markers.size(), markers.markers.markers.size());
+  for (std::size_t i = 0; i < markers.markers.markers.size(); ++i) {
+    EXPECT_EQ(rebuilt.markers.markers[i].metadata, markers.markers.markers[i].metadata);
+  }
+
+  options.show_warnings = false;
+  const pj_app::apbin::MarkerBuildResult without_warnings =
+      pj_app::apbin::buildApmPlotMarkers(log, options, shift_ns);
+  EXPECT_EQ(without_warnings.counts.warnings, 0U);
+  EXPECT_FALSE(std::ranges::any_of(without_warnings.markers.markers, [](const auto& marker) {
+    return std::ranges::any_of(marker.metadata, [](const auto& property) {
+      return property.key == "text_kind" && property.value == "warning";
+    });
+  }));
+  options.show_warnings = true;
 
   options.show_mode_regions = false;
   options.show_info_messages = true;

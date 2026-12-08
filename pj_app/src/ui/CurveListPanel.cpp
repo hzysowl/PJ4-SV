@@ -39,6 +39,7 @@
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
 #include <QWidgetAction>
+#include <QWindow>
 #include <algorithm>
 #include <array>
 #include <optional>
@@ -448,6 +449,7 @@ CurveListPanel::CurveListPanel(QWidget* parent) : QWidget(parent), ui_(new Ui::C
     const QPoint anchor = ui_->buttonDatasetsMenu->mapToGlobal(QPoint(0, ui_->buttonDatasetsMenu->height()));
     datasets_menu->popup(anchor);
   });
+  connect(ui_->buttonDatasetEvents, &QToolButton::clicked, this, &CurveListPanel::onDatasetEventsClicked);
 
   applyIcons(currentTheme());
 
@@ -526,6 +528,7 @@ CurveListPanel::CurveListPanel(QWidget* parent) : QWidget(parent), ui_(new Ui::C
 
   tree_view_->setContextMenuPolicy(Qt::CustomContextMenu);
   connect(tree_view_, &QWidget::customContextMenuRequested, this, &CurveListPanel::onTreeContextMenu);
+  connect(tree_view_, &QTreeWidget::itemSelectionChanged, this, &CurveListPanel::refreshDatasetEventButton);
 
   tree_view_->setTooltipProvider(
       [this](const QString& catalog_key, const QString& tree_path) { return rowTooltip(catalog_key, tree_path); });
@@ -755,6 +758,79 @@ void CurveListPanel::refreshDisplayedKeys() {
       controller_ != nullptr && displayed_scope_ ? controller_->displayedKeys(displayed_scope_()) : QSet<QString>{};
   tree_view_->setDisplayedKeys(keys);
   custom_view_->setDisplayedKeys(keys);
+  refreshDatasetEventButton();
+}
+
+void CurveListPanel::refreshDatasetEventButton() {
+  selected_dataset_id_.reset();
+  if (tree_view_ == nullptr || catalog_ == nullptr || session_ == nullptr) {
+    ui_->buttonDatasetEvents->setVisible(false);
+    return;
+  }
+
+  const QList<QTreeWidgetItem*> selected = tree_view_->selectedItems();
+  QSet<QString> selected_roots;
+  for (QTreeWidgetItem* item : selected) {
+    QTreeWidgetItem* root = item;
+    while (root->parent() != nullptr) {
+      root = root->parent();
+    }
+    selected_roots.insert(root->text(0));
+  }
+  std::optional<DatasetId> dataset_id;
+  if (selected_roots.size() == 1) {
+    for (const auto& [id, name] : catalog_->datasets()) {
+      if (name == *selected_roots.constBegin()) {
+        dataset_id = id;
+        break;
+      }
+    }
+  }
+  if (!dataset_id) {
+    ui_->buttonDatasetEvents->setVisible(false);
+    return;
+  }
+
+  const std::string marker_name = sdk::markerObjectTopicName(sdk::kGlobalMarkerTopic);
+  const auto marker_topic = session_->objectStore().findTopic(*dataset_id, marker_name);
+  if (!marker_topic) {
+    ui_->buttonDatasetEvents->setVisible(false);
+    return;
+  }
+  const auto entry = session_->objectStore().latestAt(*marker_topic, std::numeric_limits<Timestamp>::max());
+  if (!entry) {
+    ui_->buttonDatasetEvents->setVisible(false);
+    return;
+  }
+  const auto markers = deserializePlotMarkers(entry->payload.bytes.data(), entry->payload.bytes.size());
+  if (!markers) {
+    ui_->buttonDatasetEvents->setVisible(false);
+    return;
+  }
+
+  QSet<QString> event_choices;
+  for (std::size_t index = 0; index < markers->markers.size(); ++index) {
+    const sdk::PlotMarker& marker = markers->markers[index];
+    if (marker.kind != sdk::MarkerKind::kEvent) {
+      continue;
+    }
+    const auto key = std::find_if(marker.metadata.begin(), marker.metadata.end(), [](const auto& property) {
+      return (property.key == "event_key" || property.key == "marker_id") && !property.value.empty();
+    });
+    event_choices.insert(key == marker.metadata.end() ? QString::number(index) : QString::fromStdString(key->value));
+  }
+  if (!event_choices.isEmpty()) {
+    selected_dataset_id_ = *dataset_id;
+    ui_->buttonDatasetEvents->setToolTip(
+        tr("事件标识选择: %1").arg(catalog_->datasetLabel(*dataset_id).value_or(QString{})));
+  }
+  ui_->buttonDatasetEvents->setVisible(selected_dataset_id_.has_value());
+}
+
+void CurveListPanel::onDatasetEventsClicked() {
+  if (selected_dataset_id_) {
+    showMarkerEventList(*selected_dataset_id_);
+  }
 }
 
 void CurveListPanel::onPlaceholderPeekRequested(const QString& catalog_key) {
@@ -1012,13 +1088,10 @@ void CurveListPanel::onTreeContextMenu(const QPoint& pos) {
   QPushButton* info_button = add_item(u":/resources/svg/diag_info.svg"_s, tr("Info"), false, dataset_ids.size() == 1);
   const DatasetId first = dataset_ids.front();
   const auto dataset_metadata = catalog_->datasetMetadata(first);
-  QPushButton* events_button = nullptr;
-  if (single_file_backed && session_ != nullptr) {
-    const std::string marker_name = sdk::markerObjectTopicName(sdk::kGlobalMarkerTopic);
-    if (session_->objectStore().findTopic(first, marker_name).has_value()) {
-      events_button = add_item(u":/resources/svg/markers.svg"_s, tr("Event Labels..."), false, true);
-    }
-  }
+  QPushButton* events_button = add_item(u":/resources/svg/markers.svg"_s, tr("事件标识选择..."), false, true);
+  events_button->setVisible(
+      session_ != nullptr &&
+      session_->objectStore().findTopic(first, sdk::markerObjectTopicName(sdk::kGlobalMarkerTopic)).has_value());
   QPushButton* parameters_button = nullptr;
   if (const auto metadata = dataset_metadata) {
     const auto snapshot =
@@ -1036,7 +1109,7 @@ void CurveListPanel::onTreeContextMenu(const QPoint& pos) {
   QPushButton* refresh_derived_button =
       add_item(u":/resources/svg/refresh.svg"_s, tr("Refresh derived"), false, /*enabled=*/true);
   QPushButton* remove_button =
-      add_item(u":/resources/svg/trash.svg"_s, tr("Remove"), /*destructive=*/true, /*enabled=*/true);
+      add_item(u":/resources/svg/trash.svg"_s, tr("删除数据"), /*destructive=*/true, /*enabled=*/true);
 
   // A QWidgetAction button does not dismiss the menu: close it, then act from a queued call, after the menu's modal
   // loop has returned.
@@ -1047,9 +1120,7 @@ void CurveListPanel::onTreeContextMenu(const QPoint& pos) {
     });
   };
   on_click(info_button, [this, first]() { emit datasetInfoRequested(first); });
-  if (events_button != nullptr) {
-    on_click(events_button, [this, first]() { showMarkerEventList(first); });
-  }
+  on_click(events_button, [this, first]() { showMarkerEventList(first); });
   if (parameters_button != nullptr) {
     on_click(parameters_button, [this, first]() { emit datasetInfoRequested(first); });
   }
@@ -1070,17 +1141,17 @@ void CurveListPanel::showMarkerEventList(DatasetId dataset_id) {
   const std::string marker_name = sdk::markerObjectTopicName(sdk::kGlobalMarkerTopic);
   const std::optional<ObjectTopicId> marker_topic = store.findTopic(dataset_id, marker_name);
   if (!marker_topic) {
-    QMessageBox::information(this, tr("Event Labels"), tr("This dataset has no timed event annotations."));
+    QMessageBox::information(this, tr("事件标识"), tr("当前数据没有事件标识。"));
     return;
   }
   const std::optional<ResolvedObjectEntry> entry = store.latestAt(*marker_topic, std::numeric_limits<Timestamp>::max());
   if (!entry) {
-    QMessageBox::information(this, tr("Event Labels"), tr("This dataset has no timed event annotations."));
+    QMessageBox::information(this, tr("事件标识"), tr("当前数据没有事件标识。"));
     return;
   }
   const auto decoded = deserializePlotMarkers(entry->payload.bytes.data(), entry->payload.bytes.size());
   if (!decoded) {
-    QMessageBox::warning(this, tr("Event Labels"), tr("The event annotations could not be decoded."));
+    QMessageBox::warning(this, tr("事件标识"), tr("无法读取事件标识。"));
     return;
   }
 
@@ -1089,33 +1160,32 @@ void CurveListPanel::showMarkerEventList(DatasetId dataset_id) {
   for (std::size_t i = 0; i < original.markers.size(); ++i) {
     const sdk::PlotMarker& marker = original.markers[i];
     const bool has_event_key = std::any_of(marker.metadata.begin(), marker.metadata.end(), [](const auto& property) {
-      return property.key == "event_key";
+      return property.key == "event_key" && !property.value.empty();
     });
-    if (has_event_key) {
+    if (marker.kind == sdk::MarkerKind::kEvent && has_event_key) {
       event_indexes.push_back(i);
     }
   }
   if (event_indexes.empty()) {
-    QMessageBox::information(this, tr("Event Labels"), tr("This dataset has no selectable event labels."));
+    QMessageBox::information(this, tr("事件标识"), tr("当前数据没有可显示的事件标识。"));
     return;
   }
 
   QDialog dialog(this);
-  dialog.setWindowTitle(tr("Event Labels — %1").arg(catalog_->datasetLabel(dataset_id).value_or(QString{})));
+  dialog.setWindowTitle(tr("事件标识选择 - %1").arg(catalog_->datasetLabel(dataset_id).value_or(QString{})));
   dialog.setAttribute(Qt::WA_DeleteOnClose, false);
   auto* layout = new QVBoxLayout(&dialog);
-  auto* hint =
-      new QLabel(tr("Check an event to show its label and trigger line. Click a row to jump to its time."), &dialog);
+  auto* hint = new QLabel(tr("勾选要显示的事件标识；选择一行可跳转到对应时间。"), &dialog);
   hint->setWordWrap(true);
   layout->addWidget(hint);
   auto* filter = new PJ::Search(&dialog);
-  filter->setPlaceholder(tr("Filter events..."));
+  filter->setPlaceholder(tr("筛选事件..."));
   filter->setVariant(PJ::Search::Variant::kStandalone);
   layout->addWidget(filter);
   auto* list = new QTreeWidget(&dialog);
   list->setObjectName(u"markerEventTree"_s);
   list->setColumnCount(3);
-  list->setHeaderLabels({tr("Time"), tr("Event"), tr("Type")});
+  list->setHeaderLabels({tr("时间"), tr("事件"), tr("类型")});
   auto* header_policy = PJ::HeaderResizePolicy::install(list->header(), 1, 20);
   header_policy->setSectionWidth(0, 76);
   header_policy->setSectionWidth(2, 82);
@@ -1123,7 +1193,7 @@ void CurveListPanel::showMarkerEventList(DatasetId dataset_id) {
   list->setAlternatingRowColors(true);
   list->setSelectionMode(QAbstractItemView::ExtendedSelection);
   list->setUniformRowHeights(true);
-  auto* all = new QTreeWidgetItem(list, {tr("All event labels (%1)").arg(event_indexes.size()), QString{}, QString{}});
+  auto* all = new QTreeWidgetItem(list, {tr("全部事件标识 (%1)").arg(event_indexes.size()), QString{}, QString{}});
   all->setFlags(all->flags() | Qt::ItemIsUserCheckable | Qt::ItemIsAutoTristate);
   all->setData(0, Qt::UserRole, QStringLiteral("marker_event_parent"));
 
@@ -1140,8 +1210,10 @@ void CurveListPanel::showMarkerEventList(DatasetId dataset_id) {
     const auto key = std::find_if(marker.metadata.begin(), marker.metadata.end(), [](const auto& property) {
       return property.key == "event_key";
     });
-    child->setCheckState(0, session_->isMarkerLabelVisible(dataset_id, key->value) ? Qt::Checked : Qt::Unchecked);
-    child->setData(0, Qt::UserRole, QString::fromStdString(key->value));
+    const QString choice =
+        key == marker.metadata.end() ? QString::number(index) : QString::fromStdString(key->value);
+    child->setCheckState(0, session_->isMarkerLabelVisible(dataset_id, choice.toStdString()) ? Qt::Checked : Qt::Unchecked);
+    child->setData(0, Qt::UserRole, choice);
     child->setData(0, Qt::UserRole + 1, static_cast<qulonglong>(index));
     child->setToolTip(
         0, QString::fromUtf8(marker.description.data(), static_cast<qsizetype>(marker.description.size())));
@@ -1161,14 +1233,17 @@ void CurveListPanel::showMarkerEventList(DatasetId dataset_id) {
   all->setExpanded(event_indexes.size() <= 40);
   layout->addWidget(list);
   auto* buttons = new QDialogButtonBox(&dialog);
-  auto* show_all = buttons->addButton(tr("Show all"), QDialogButtonBox::ActionRole);
-  auto* show_selected = buttons->addButton(tr("Show selected"), QDialogButtonBox::ActionRole);
-  buttons->addButton(QDialogButtonBox::Close);
+  auto* show_all = buttons->addButton(tr("显示全部"), QDialogButtonBox::ActionRole);
+  auto* show_selected = buttons->addButton(tr("显示选中项"), QDialogButtonBox::ActionRole);
+  buttons->addButton(tr("关闭"), QDialogButtonBox::RejectRole);
   connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
   connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
   layout->addWidget(buttons);
 
   bool updating = false;
+  // A checkbox press changes visibility only. Qt selects the row before it reports itemClicked; retain the
+  // checkbox press so that the same gesture never also moves the shared time cursor.
+  bool check_box_pressed = false;
   const auto apply_checked_events = [&]() {
     std::unordered_set<std::string> enabled;
     for (int i = 0; i < all->childCount(); ++i) {
@@ -1250,7 +1325,14 @@ void CurveListPanel::showMarkerEventList(DatasetId dataset_id) {
       all->setExpanded(true);
     }
   });
-  connect(list, &QTreeWidget::itemClicked, &dialog, [&](QTreeWidgetItem* item, int /*column*/) {
+  connect(list, &QTreeWidget::itemClicked, &dialog, [&](QTreeWidgetItem* item, int column) {
+    if (check_box_pressed) {
+      check_box_pressed = false;
+      return;
+    }
+    if (column != 0) {
+      return;
+    }
     if (item == all || !event_seek_handler_) {
       return;
     }
@@ -1262,6 +1344,34 @@ void CurveListPanel::showMarkerEventList(DatasetId dataset_id) {
       }
     }
   });
+  QObject::connect(
+      list, &QAbstractItemView::pressed, &dialog, [list, &check_box_pressed](const QModelIndex& index) {
+        const QTreeWidgetItem* item = list->itemFromIndex(index);
+        if (item == nullptr || index.column() != 0 || !item->flags().testFlag(Qt::ItemIsUserCheckable)) {
+          check_box_pressed = false;
+          return;
+        }
+        QStyleOptionViewItem option;
+        option.initFrom(list);
+        option.state = list->isEnabled() ? QStyle::State_Enabled : QStyle::State_None;
+        if (list->hasFocus()) {
+          option.state |= QStyle::State_HasFocus;
+        }
+        option.rect = list->visualRect(index);
+        option.decorationAlignment = list->style()->visualAlignment(list->layoutDirection(), Qt::AlignLeft);
+        option.decorationPosition = QStyleOptionViewItem::Left;
+        option.decorationSize = list->iconSize();
+        option.displayAlignment = list->style()->visualAlignment(list->layoutDirection(), Qt::AlignLeft | Qt::AlignVCenter);
+        option.font = list->font();
+        option.direction = list->layoutDirection();
+        option.widget = list;
+        option.locale = list->locale();
+        option.rect = list->visualRect(index);
+        option.features |= QStyleOptionViewItem::HasCheckIndicator;
+        const QRect checkbox = list->style()->subElementRect(QStyle::SE_ItemViewItemCheckIndicator, &option, list);
+        check_box_pressed = checkbox.isValid() && option.rect.left() <= checkbox.left() &&
+                            checkbox.right() < option.rect.center().x();
+      });
   dialog.resize(640, 420);
   show_selected->setEnabled(false);
   dialog.exec();
@@ -1658,6 +1768,7 @@ void CurveListPanel::applyIcons(QString theme) {
     tree_view_->refreshIcons(theme);
   }
   ui_->buttonDatasetsMenu->setIcon(loadSvg(":/resources/svg/more_vert.svg", theme));
+  ui_->buttonDatasetEvents->setIcon(loadSvg(":/resources/svg/markers.svg", theme));
   ui_->buttonCustomMenu->setIcon(loadSvg(":/resources/svg/more_vert.svg", theme));
   ui_->buttonAddCustom->setIcon(loadSvg(":/resources/svg/add.svg", theme));
   ui_->buttonEditCustom->setIcon(loadSvg(":/resources/svg/pencil-edit.svg", theme));
@@ -1688,9 +1799,10 @@ void CurveListPanel::applyIcons(QString theme) {
   const QSize icon_sz(chrome_metrics_.icon_size, chrome_metrics_.icon_size);
   const int button_extent = chrome_metrics_.icon_size + chrome_metrics_.icon_padding;
   const int band_extent = chrome_metrics_.bandHeight();
-  const std::array<QToolButton*, 6> chrome_buttons{ui_->buttonDatasetsMenu,  ui_->buttonCustomMenu,
-                                                   ui_->buttonAddCustom,     ui_->buttonFilterPlot,
-                                                   ui_->buttonFilterScene2D, ui_->buttonFilterScene3D};
+  const std::array<QToolButton*, 7> chrome_buttons{ui_->buttonDatasetEvents, ui_->buttonDatasetsMenu,
+                                                    ui_->buttonCustomMenu,    ui_->buttonAddCustom,
+                                                    ui_->buttonFilterPlot,    ui_->buttonFilterScene2D,
+                                                    ui_->buttonFilterScene3D};
   for (QToolButton* btn : chrome_buttons) {
     btn->setMinimumSize(button_extent, button_extent);
     btn->setMaximumSize(button_extent, button_extent);

@@ -86,6 +86,9 @@ class CurveListPanel : public QWidget {
   void setEventSeekHandler(std::function<void(double)> handler) {
     event_seek_handler_ = std::move(handler);
   }
+  void showDatasetEvents(DatasetId dataset_id) {
+    showMarkerEventList(dataset_id);
+  }
 
   /// One Custom Topics row, as the caller derives it from the recipes.
   struct CustomTopicRow {
@@ -207,6 +210,9 @@ class CurveListPanel : public QWidget {
   // The dataset menu on a dataset node, the topic menu on any other row; emits intents, MainWindow acts.
   void onTreeContextMenu(const QPoint& pos);
   void showMarkerEventList(DatasetId dataset_id);
+  // A single selected dataset with unique selectable markers exposes the header event button.
+  void refreshDatasetEventButton();
+  void onDatasetEventsClicked();
 
  private:
   // With at most one row selected across both trees, on a per-topic-pause-capable dataset: the force-streaming
@@ -253,6 +259,7 @@ class CurveListPanel : public QWidget {
   TopicDemandTracker* tracker_ = nullptr;
   QPointer<TopicDemandController> controller_;
   std::function<const QWidget*()> displayed_scope_;
+  std::optional<DatasetId> selected_dataset_id_;
   bool displayed_refresh_scheduled_ = false;
   DatasetSourcePathResolver source_path_resolver_;
   CurveTreeView* tree_view_ = nullptr;

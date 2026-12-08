@@ -649,10 +649,6 @@ PJ::Status ApmBinSource::publishEvents() {
     if (!status_topic) {
       return PJ::unexpected(status_topic.error());
     }
-    auto timeline_topic = writeHost().ensureTopic("APM/Events/Timeline");
-    if (!timeline_topic) {
-      return PJ::unexpected(timeline_topic.error());
-    }
     uint64_t index = 0;
     for (const StatusRecord& status : log_->statusRecords()) {
       const double timestamp_s = static_cast<double>(status.timestamp_us) / 1'000'000.0 + log_->info().time_offset_s;
@@ -664,12 +660,6 @@ PJ::Status ApmBinSource::publishEvents() {
         return PJ::unexpected(status_result.error());
       }
       ++index;
-      auto timeline_result = writeHost().appendRecord(
-          *timeline_topic, outputTimestamp(timestamp_s),
-          {{.name = "event_index", .value = static_cast<double>(index)}});
-      if (!timeline_result) {
-        return PJ::unexpected(timeline_result.error());
-      }
     }
   }
 
@@ -677,20 +667,32 @@ PJ::Status ApmBinSource::publishEvents() {
     return PJ::okStatus();
   }
 
+  std::vector<const TextPoint*> enabled_events;
+  for (const TextPoint& point : log_->allTextEvents()) {
+    if (isApmEventEnabled(point.kind, marker_options_)) {
+      enabled_events.push_back(&point);
+    }
+  }
+  if (enabled_events.empty()) {
+    return PJ::okStatus();
+  }
+
   auto all_topic = writeHost().ensureTopic("APM/Events/All");
+  auto timeline_topic = writeHost().ensureTopic("APM/Events/Timeline");
   if (!all_topic) {
     return PJ::unexpected(all_topic.error());
   }
+  if (!timeline_topic) {
+    return PJ::unexpected(timeline_topic.error());
+  }
   std::map<std::string, std::vector<const TextPoint*>> grouped_events;
   std::map<TextKind, std::vector<const TextPoint*>> category_events;
-  for (const TextPoint& event : log_->allTextEvents()) {
+  for (const TextPoint* event : enabled_events) {
     const auto status_result = writeHost().appendRecord(
-        *all_topic, outputTimestamp(event.timestamp_s), {{.name = "message", .value = std::string_view(event.text)}});
+        *all_topic, outputTimestamp(event->timestamp_s), {{.name = "message", .value = std::string_view(event->text)}});
     if (!status_result) {
       return PJ::unexpected(status_result.error());
     }
-    grouped_events[event.text].push_back(&event);
-    category_events[event.kind].push_back(&event);
   }
 
   const auto category_name = [](TextKind kind) -> const char* {
@@ -706,6 +708,32 @@ PJ::Status ApmBinSource::publishEvents() {
     }
     return "Info";
   };
+  for (const TextPoint* point : enabled_events) {
+    category_events[point->kind].push_back(point);
+    grouped_events[point->text].push_back(point);
+    const std::size_t event_index =
+        static_cast<std::size_t>(std::distance(log_->allTextEvents().data(), point));
+    const std::string event_key = apmEventKey(event_index, *point);
+    const std::string category = "apm_" + point->source;
+    const std::string label = point->text;
+    const std::string description = point->text;
+    const double end_seconds = static_cast<double>(outputTimestamp(point->timestamp_s)) / 1'000'000'000.0;
+    const double severity = static_cast<double>(point->kind == TextKind::kError     ? PJ::sdk::MarkerSeverity::kError
+                                                : point->kind == TextKind::kWarning ? PJ::sdk::MarkerSeverity::kWarning
+                                                                                    : PJ::sdk::MarkerSeverity::kInfo);
+    const auto appended = writeHost().appendRecord(
+        *timeline_topic, outputTimestamp(point->timestamp_s),
+        {{.name = "kind", .value = std::string_view("event")},
+         {.name = "category", .value = std::string_view(category)},
+         {.name = "label", .value = std::string_view(label)},
+         {.name = "description", .value = std::string_view(description)},
+         {.name = "end_time_s", .value = end_seconds},
+         {.name = "severity", .value = severity},
+         {.name = "event_key", .value = std::string_view(event_key)}});
+    if (!appended) {
+      return PJ::unexpected(appended.error());
+    }
+  }
   for (const auto& [kind, points] : category_events) {
     auto topic = writeHost().ensureTopic(std::string("APM/Events/") + category_name(kind));
     if (!topic) {

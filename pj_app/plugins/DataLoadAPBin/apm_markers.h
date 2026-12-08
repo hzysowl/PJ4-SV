@@ -52,4 +52,13 @@ struct MarkerBuildResult {
 [[nodiscard]] MarkerBuildResult buildApmPlotMarkers(
     const ApmBinLog& log, const MarkerOptions& options, PJ::Timestamp time_shift_ns);
 
+/// Whether a source text event belongs to a class enabled by the import dialog.
+[[nodiscard]] bool isApmEventEnabled(TextKind kind, const MarkerOptions& options);
+
+/// Stable identity shared by the marker overlay and APM/Events/Timeline.
+///
+/// `event_index` is the record's position in the decoder's stable, time-sorted
+/// text-event list. It distinguishes repeated ArduPilot records at one time.
+[[nodiscard]] std::string apmEventKey(std::size_t event_index, const TextPoint& event);
+
 }  // namespace pj_app::apbin

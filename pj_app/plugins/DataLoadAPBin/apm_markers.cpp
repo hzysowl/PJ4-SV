@@ -414,24 +414,11 @@ PJ::sdk::MarkerSeverity severityFor(TextKind kind) {
   return PJ::sdk::MarkerSeverity::kInfo;
 }
 
-bool eventEnabled(TextKind kind, const MarkerOptions& options) {
-  switch (kind) {
-    case TextKind::kError:
-      return options.show_errors;
-    case TextKind::kWarning:
-      return options.show_warnings;
-    case TextKind::kEvent:
-      return options.show_events;
-    case TextKind::kInfo:
-      return options.show_info_messages;
-  }
-  return false;
-}
-
 void appendTextEvents(
     const ApmBinLog& log, const MarkerOptions& options, PJ::Timestamp time_shift_ns, MarkerBuildResult& result) {
-  for (const TextPoint& event : log.allTextEvents()) {
-    if (!std::isfinite(event.timestamp_s) || !eventEnabled(event.kind, options)) {
+  for (std::size_t event_index = 0; event_index < log.allTextEvents().size(); ++event_index) {
+    const TextPoint& event = log.allTextEvents()[event_index];
+    if (!std::isfinite(event.timestamp_s) || !isApmEventEnabled(event.kind, options)) {
       continue;
     }
     PJ::sdk::PlotMarker marker;
@@ -446,6 +433,7 @@ void appendTextEvents(
     }
     marker.metadata = {
         {.key = "source", .value = event.source},
+        {.key = "event_key", .value = apmEventKey(event_index, event)},
         {.key = "text_kind",
          .value = event.kind == TextKind::kError     ? "error"
                   : event.kind == TextKind::kWarning ? "warning"
@@ -471,6 +459,25 @@ void appendTextEvents(
 }
 
 }  // namespace
+
+bool isApmEventEnabled(TextKind kind, const MarkerOptions& options) {
+  switch (kind) {
+    case TextKind::kError:
+      return options.show_errors;
+    case TextKind::kWarning:
+      return options.show_warnings;
+    case TextKind::kEvent:
+      return options.show_events;
+    case TextKind::kInfo:
+      return options.show_info_messages;
+  }
+  return false;
+}
+
+std::string apmEventKey(std::size_t event_index, const TextPoint& event) {
+  return "apm:" + std::to_string(event_index) + ":" + event.source + ":" +
+         std::to_string(std::llround(event.timestamp_s * 1.e6));
+}
 
 VehicleProfile resolveVehicleProfile(const ApmBinLog& log, VehicleProfile requested_profile) {
   if (requested_profile != VehicleProfile::kAuto) {

@@ -30,6 +30,18 @@
        </spacer>
       </item>
       <item>
+       <widget class="QToolButton" name="buttonDatasetEvents">
+        <property name="toolTip"><string>事件标识选择</string></property>
+        <property name="minimumSize"><size><width>24</width><height>24</height></size></property>
+        <property name="maximumSize"><size><width>24</width><height>24</height></size></property>
+        <property name="iconSize"><size><width>20</width><height>20</height></size></property>
+        <property name="text"><string/></property>
+        <property name="visible"><bool>false</bool></property>
+        <property name="autoRaise"><bool>true</bool></property>
+        <property name="focusPolicy"><enum>Qt::FocusPolicy::NoFocus</enum></property>
+       </widget>
+      </item>
+      <item>
        <widget class="QToolButton" name="buttonDatasetsMenu">
         <property name="toolTip"><string>Datasets options</string></property>
         <property name="minimumSize"><size><width>24</width><height>24</height></size></property>
