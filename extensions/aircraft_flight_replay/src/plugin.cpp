@@ -37,6 +37,20 @@ struct ModelAsset {
   double scale = 1.0;
 };
 
+std::optional<ModelAsset> namedModelAsset(const std::string& file,double scale) {
+  if(file.empty())return std::nullopt;
+  const std::filesystem::path relative=std::filesystem::path("extensions")/"aircraft_flight_replay"/
+    "resources"/"models"/"iris"/file;
+  std::filesystem::path path=std::filesystem::absolute(relative);
+  if(!std::filesystem::exists(path)) {
+    path=std::filesystem::path("D:/ApplicationProject/SVehicleDataploter/plotjuggler_app/3dview/js/"
+      "cesium/models/iris")/file;
+  }
+  flight::require(std::filesystem::exists(path),"Aircraft model file is missing: "+path.string());
+  return ModelAsset{path.lexically_normal().generic_string(),
+    file+":"+std::to_string(std::filesystem::file_size(path)),scale};
+}
+
 std::optional<ModelAsset> datasetModelAsset(const std::string& dataset_name) {
   std::string upper=dataset_name;
   std::transform(upper.begin(),upper.end(),upper.begin(),[](unsigned char c){
@@ -51,17 +65,7 @@ std::optional<ModelAsset> datasetModelAsset(const std::string& dataset_name) {
   else if(upper.find("HD05")!=std::string::npos){file="HD05.glb";scale=8.0;}
   else if(upper.find("HD14")!=std::string::npos){file="HD14.glb";scale=6.0;}
   else if(upper.find("MV1")!=std::string::npos){file="MV1.glb";scale=4.3;}
-  if(file.empty())return std::nullopt;
-  const std::filesystem::path relative=std::filesystem::path("extensions")/"aircraft_flight_replay"/
-    "resources"/"models"/"iris"/file;
-  std::filesystem::path path=std::filesystem::absolute(relative);
-  if(!std::filesystem::exists(path)) {
-    path=std::filesystem::path("D:/ApplicationProject/SVehicleDataploter/plotjuggler_app/3dview/js/"
-      "cesium/models/iris")/file;
-  }
-  flight::require(std::filesystem::exists(path),"Aircraft model file is missing: "+path.string());
-  return ModelAsset{path.lexically_normal().generic_string(),
-    file+":"+std::to_string(std::filesystem::file_size(path)),scale};
+  return namedModelAsset(file,scale);
 }
 
 std::string fileUrl(const std::string& path) {
@@ -391,6 +395,9 @@ class Toolbox : public PJ::ToolboxPluginBase {
     std::optional<ModelAsset> model_asset;
     if(d_.path.empty()) {
       model_asset=datasetModelAsset(d_.datasets[d_.selected].second);
+    } else if(cfg.contains("model_asset") && cfg["model_asset"].is_string()) {
+      model_asset=namedModelAsset(cfg["model_asset"].get<std::string>(),
+                                  cfg.value("model_asset_scale",1.0));
     } else if(cfg.contains("model_asset_url") && cfg["model_asset_url"].is_string()) {
       std::string model_path=cfg["model_asset_url"].get<std::string>();
       if(model_path.rfind("file:///",0)==0)model_path=model_path.substr(8);

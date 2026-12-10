@@ -1,0 +1,90 @@
+{
+  "namespace": "flight_replay_dw05",
+  "source_format": "slg",
+  "aircraft_type": "fixed_wing",
+  "model_asset": "dw05.glb",
+  "model_asset_scale": 1.0,
+  "mapping_version": 2,
+  "display_hz": 10,
+  "max_gap_s": 0.6,
+  "wingspan_m": 2.0,
+  "origin": {
+    "datum": "msl",
+    "vertical_datum": "vehicle_local_position reference altitude",
+    "source_fields": [
+      "SLG/vehicle_local_position/ref_lat",
+      "SLG/vehicle_local_position/ref_lon",
+      "SLG/vehicle_local_position/ref_alt"
+    ]
+  },
+  "position": {
+    "frame": "ned",
+    "fields": [
+      "SLG/vehicle_local_position/x",
+      "SLG/vehicle_local_position/y",
+      "SLG/vehicle_local_position/z"
+    ],
+    "valid_fields": [
+      "SLG/vehicle_local_position/xy_valid",
+      "SLG/vehicle_local_position/z_valid"
+    ],
+    "constant_fields": [
+      "SLG/vehicle_local_position/xy_reset_counter",
+      "SLG/vehicle_local_position/z_reset_counter"
+    ]
+  },
+  "attitude": {
+    "frame": "frd_ned_rpy_rad",
+    "fields": [
+      "SLG/vehicle_attitude/roll",
+      "SLG/vehicle_attitude/pitch",
+      "SLG/vehicle_attitude/yaw"
+    ]
+  },
+  "target": {
+    "kind": "active_waypoint",
+    "frame": "geo_msl",
+    "fields": [
+      "SLG/position_setpoint_triplet/current/lat",
+      "SLG/position_setpoint_triplet/current/lon",
+      "SLG/position_setpoint_triplet/current/alt"
+    ],
+    "valid_fields": ["SLG/position_setpoint_triplet/current/valid"],
+    "max_age_s": 14.2
+  },
+  "state": [
+    {"label": "BAT V", "field": "SLG/battery_status/voltage_filtered_v", "unit": "V"},
+    {"label": "BAT I", "field": "SLG/battery_status/current_filtered_a", "unit": "A"},
+    {"label": "AIR T", "field": "SLG/vehicle_air_data/baro_temp_celcius", "unit": "C"},
+    {"label": "BAT T", "field": "SLG/battery_status/temperature", "unit": "C"},
+    {"label": "RC1", "field": "SLG/input_rc/values.00", "unit": "us", "max_age_s": 0.5},
+    {"label": "RC2", "field": "SLG/input_rc/values.01", "unit": "us", "max_age_s": 0.5},
+    {"label": "RC3", "field": "SLG/input_rc/values.02", "unit": "us", "max_age_s": 0.5},
+    {"label": "RC4", "field": "SLG/input_rc/values.03", "unit": "us", "max_age_s": 0.5}
+  ],
+  "parts": {
+    "model": "embedded_aircraft_parts",
+    "field_prefix": "",
+    "source_fields": {
+      "rpm": {"field": "", "unit": "rpm", "source": "ESC measured RPM", "instance": 1, "value_kind": "missing"},
+      "temp": {"field": "SLG/vehicle_air_data/baro_temp_celcius", "unit": "C", "source": "barometer air temperature", "instance": 1, "value_kind": "measured"},
+      "voltage": {"field": "SLG/battery_status/voltage_filtered_v", "unit": "V", "source": "battery voltage", "instance": 1, "value_kind": "measured"},
+      "current": {"field": "SLG/battery_status/current_filtered_a", "unit": "A", "source": "battery current", "instance": 1, "value_kind": "measured"},
+      "command": {"field": "", "unit": "deg", "source": "control-surface command", "instance": 1, "value_kind": "missing"},
+      "feedback": {"field": "", "unit": "deg", "source": "measured control-surface position", "instance": 1, "value_kind": "missing"}
+    }
+  },
+  "actuators": {
+    "motors": [],
+    "surfaces": [
+      {"id": "servo_output_00", "role": "elevator", "scale": 1, "input_center": 1500, "limit_deg": 30,
+       "bindings": [{"role": "pwm_output", "field": "SLG/actuator_outputs/output.00", "unit": "pwm_us", "source": "servo PWM output", "instance": 1, "value_kind": "pwm_output"}]},
+      {"id": "servo_output_01", "role": "aileron", "scale": 1, "input_center": 1500, "limit_deg": 30,
+       "bindings": [{"role": "pwm_output", "field": "SLG/actuator_outputs/output.01", "unit": "pwm_us", "source": "servo PWM output", "instance": 1, "value_kind": "pwm_output"}]},
+      {"id": "servo_output_02", "role": "throttle", "scale": 1, "input_center": 1500, "limit_deg": 30,
+       "bindings": [{"role": "pwm_output", "field": "SLG/actuator_outputs/output.02", "unit": "pwm_us", "source": "servo PWM output", "instance": 1, "value_kind": "pwm_output"}]},
+      {"id": "servo_output_03", "role": "rudder", "scale": 1, "input_center": 1500, "limit_deg": 30,
+       "bindings": [{"role": "pwm_output", "field": "SLG/actuator_outputs/output.03", "unit": "pwm_us", "source": "servo PWM output", "instance": 1, "value_kind": "pwm_output"}]}
+    ]
+  }
+}
