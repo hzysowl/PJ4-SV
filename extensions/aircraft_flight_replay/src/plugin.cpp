@@ -50,7 +50,6 @@ std::optional<ModelAsset> datasetModelAsset(const std::string& dataset_name) {
   if(upper.find("DW05")!=std::string::npos){file="dw05.glb";scale=1.0;}
   else if(upper.find("HD05")!=std::string::npos){file="HD05.glb";scale=8.0;}
   else if(upper.find("HD14")!=std::string::npos){file="HD14.glb";scale=6.0;}
-  else if(upper.find("THD")!=std::string::npos){file="dw05.glb";scale=1.0;}
   else if(upper.find("MV1")!=std::string::npos){file="MV1.glb";scale=4.3;}
   if(file.empty())return std::nullopt;
   const std::filesystem::path relative=std::filesystem::path("extensions")/"aircraft_flight_replay"/
