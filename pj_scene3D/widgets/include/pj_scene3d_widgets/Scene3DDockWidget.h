@@ -84,6 +84,9 @@ class Scene3DDockWidget : public SceneDockWidget {
   /// its bounds, so content far from the default frame's origin is not hidden. For a view the user fills (a drop
   /// into an empty view, a plugin scene); cancelled by user camera input, a fixed-frame pick and a layout restore.
   void frameInitialContent();
+  /// Fits every visible layer's geometry in the fixed frame, for a whole-route
+  /// framing that keeps the user's chosen fixed frame (unlike frameInitialContent).
+  void fitContentInFixedFrame();
   [[nodiscard]] bool initialContentFramingPending() const {
     return initial_content_framing_;
   }
@@ -167,12 +170,13 @@ class Scene3DDockWidget : public SceneDockWidget {
   }
 #endif
 
-#ifdef PJ_TARGET_WASM
-  // Browser route for a local URDF: the sandbox grants the file's bytes, never a
-  // path. The bytes live only in this layer and are not saved in the layout, so
-  // a restored layer asks the user to select the file again.
+  // Content route for an embedded URDF: meshes resolve from embedded names. The
+  // bytes live only in this layer and are not saved in the layout.
   ObjectTopicId addRobotModelLayerFromContent(QString filename, QByteArray bytes);
-#endif
+  // Same, with the meshes the URDF references by relative name held in memory: a
+  // packaged model ships its own meshes instead of resolving them from disk.
+  ObjectTopicId addRobotModelLayerFromContent(
+      QString filename, QByteArray bytes, QMap<QString, QByteArray> embedded_assets);
 
  public slots:
   // A local File/URL robot layer under a synthetic registry id (never passed to the ObjectStore). With a path the layer
@@ -188,7 +192,7 @@ class Scene3DDockWidget : public SceneDockWidget {
   // "" = off. Forwards to the view, emits followFrameChanged and is persisted per dock in the layout XML.
   void setFollowFrame(const QString& frame);
   // Recenters the camera on the follow target; no-op when not following or without a view.
-  void recenterOnFollowFrame();
+  void recenterOnFollowFrame(float preferred_radius = 0.0F);
 
  signals:
   void availableFramesChanged(const QList<pj::tf::FrameRow>& frames);

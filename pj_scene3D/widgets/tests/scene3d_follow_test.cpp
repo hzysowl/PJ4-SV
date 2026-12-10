@@ -279,6 +279,34 @@ TEST(Scene3DFollow, RecenterOnFollowFrameCentersCameraOnTarget) {
   EXPECT_NEAR(focal.z, 5.0f, 1e-4f);
 }
 
+TEST(Scene3DFollow, RecenteredFollowKeepsTheTargetAtThePivotAcrossSeeks) {
+  auto buf = std::make_shared<TransformBuffer>(TransformBuffer::kKeepAll);
+  setEdge(*buf, "world", "robot", 100, {3.0, 4.0, 5.0});
+  setEdge(*buf, "world", "robot", 200, {8.0, 9.0, 10.0});
+
+  SceneViewWidget view;
+  view.setTransformBuffer(buf);
+  view.setFixedFrame("world");
+  view.setFollowFrame("robot");
+  view.setTrackerTime(at(100));
+  view.recenterOnFollowFrame(12.0F);
+  const pj::scene3d::CameraState centered = view.camera().state();
+
+  // A later tick, a paused tick and a backward seek all place the pivot on
+  // the followed origin; only its position changes, not the user's orbit.
+  for (const int64_t time : {200, 200, 100}) {
+    view.setTrackerTime(at(time));
+    const pj::scene3d::CameraState current = view.camera().state();
+    const glm::dvec3 target = time == 200 ? glm::dvec3{8.0, 9.0, 10.0} : glm::dvec3{3.0, 4.0, 5.0};
+    EXPECT_NEAR(current.focal.x, target.x, 1e-4f);
+    EXPECT_NEAR(current.focal.y, target.y, 1e-4f);
+    EXPECT_NEAR(current.focal.z, target.z, 1e-4f);
+    EXPECT_FLOAT_EQ(current.radius, centered.radius);
+    EXPECT_FLOAT_EQ(current.azimuth, centered.azimuth);
+    EXPECT_FLOAT_EQ(current.elevation, centered.elevation);
+  }
+}
+
 TEST(Scene3DFollow, DockFollowFrameRoundTripsThroughLayout) {
   PJ::SessionManager save_session;
   PJ::TransformService save_tf(save_session);

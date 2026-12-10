@@ -2984,6 +2984,11 @@ struct FakeEmbeddedViews {
     host.detach = [this](QWidget*, const QString& topic, const QString& dataset) {
       calls.push_back("detach:" + dataset.toStdString() + "/" + topic.toStdString());
     };
+    host.apply_state = [this](QWidget*, const QVariant& state) {
+      if (state.isValid()) {
+        calls.push_back("state:" + state.toMap().value("camera").toString().toStdString());
+      }
+    };
     return host;
   }
 };
@@ -3048,6 +3053,23 @@ TEST(WidgetBindingEmbeddedView, CreatesOnceAndReconcilesTopics) {
   fake.calls.clear();  // the same set in another order is no change
   applyScene(&fixture.root, sceneData("3d", {{"/c", "ds"}, {"/b", ""}}), &host);
   EXPECT_TRUE(fake.calls.empty());
+}
+
+TEST(WidgetBindingEmbeddedView, FirstCreateAppliesViewStateBeforeAttachingTopics) {
+  SceneFrameFixture fixture;
+  FakeEmbeddedViews fake;
+  const auto host = fake.host();
+  nlohmann::json data;
+  data["view"]["scene_view"] = {
+      {"kind", "3d"},
+      {"topics", nlohmann::json::array({{{"topic", "/a"}, {"dataset", "ds"}}})},
+  };
+  data["view"]["view_state"] = {{"camera", "follow"}, {"recenter_token", 1}};
+
+  EXPECT_TRUE(
+      PJ::applyWidgetData(&fixture.root, PJ::WidgetDataView(data.dump()), nullptr, nullptr, &host).empty());
+  EXPECT_EQ(fake.calls, (std::vector<std::string>{"create:3d", "state:follow", "attach:ds//a"}));
+  EXPECT_EQ(fixture.embeddedViews(), 1);
 }
 
 TEST(WidgetBindingEmbeddedView, KindChangeRecreatesAndReattaches) {

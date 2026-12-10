@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<robot name="my_aircraft">
+  <link name="aircraft_body">
+    <visual>
+      <geometry>
+        <mesh filename="meshes/body.stl" scale="1 1 1"/>
+      </geometry>
+      <material name="airframe">
+        <color rgba="0.40 0.62 0.72 1.0"/>
+      </material>
+    </visual>
+  </link>
+</robot>

@@ -15,6 +15,7 @@
 #include <QPalette>
 #include <QScopeGuard>
 #include <QScopedValueRollback>
+#include <QTimer>
 #include <QWheelEvent>
 #include <QtMath>
 #if QT_CONFIG(vulkan) && __has_include(<vulkan/vulkan.h>)
@@ -333,6 +334,11 @@ void SceneViewWidget::setTransformBuffer(std::shared_ptr<TransformBuffer> tf) {
     return;
   }
   tf_ = std::move(tf);
+  // A live follow keeps its camera through a buffer swap; if the new buffer
+  // has no sample at the cursor yet, recover() recenters as soon as it does.
+  if (follow_seeded_ && follow_pivot_locked_) {
+    follow_anchor_lost_ = true;
+  }
   reseedFollow();
   // A new buffer can reuse the old one's address and revision: rebuild the TF geometry.
   tf_triad_key_.reset();
@@ -392,6 +398,7 @@ void SceneViewWidget::setTrackerTime(PJ::Timepoint time) {
   }
   has_tracker_time_ = true;
   render_time_ = time;
+  follow_retry_left_ = 20;
   refreshAvailableFrames();
   applyFollow();
   invalidateContent();
@@ -412,12 +419,15 @@ void SceneViewWidget::setFollowFrame(const std::string& frame) {
   }
   follow_frame_ = frame;
   follow_anchor_.reset();
+  follow_pivot_locked_ = false;
+  follow_anchor_lost_ = false;
   reseedFollow();
   invalidateContent();
 }
 
 void SceneViewWidget::setFollowAnchor(const glm::dvec3& offset) {
   follow_anchor_ = offset;
+  follow_pivot_locked_ = false;
   reseedFollow();
   invalidateContent();
 }
@@ -455,16 +465,44 @@ void SceneViewWidget::applyFollow() {
   }
   const auto transform = frameAtCursor(*tf_, fixed, follow_frame_, render_time_);
   if (!transform) {
+    // A frame that was following just lost its pose (a TF gap, or a buffer
+    // swap before the first sample). Remember it: the camera stays on the
+    // last focal, so the next resolved pose must pull it back onto the
+    // followed body instead of silently taking a new baseline there.
+    if (follow_seeded_ && follow_pivot_locked_) {
+      follow_anchor_lost_ = true;
+    }
     follow_seeded_ = false;
+    scheduleFollowRetry();
+    return;
+  }
+  if (pending_follow_recenter_.has_value()) {
+    const float radius = *pending_follow_recenter_;
+    pending_follow_recenter_.reset();
+    follow_anchor_lost_ = false;
+    recenterOnFollowFrame(radius);
     return;
   }
   if (!follow_seeded_) {
     follow_previous_origin_ = transform->t;
     follow_seeded_ = true;
+    if (follow_anchor_lost_) {
+      follow_anchor_lost_ = false;
+      follow_anchor_.reset();
+      camera_->followShift(glm::vec3(transform->t) - camera_->state().focal);
+      invalidateContent();
+      return;
+    }
     if (follow_anchor_.has_value()) {
       camera_->followShift(glm::vec3(transform->t + *follow_anchor_) - camera_->state().focal);
       follow_anchor_.reset();
+    } else if (follow_pivot_locked_) {
+      camera_->followShift(glm::vec3(transform->t) - camera_->state().focal);
     }
+    return;
+  }
+  if (follow_pivot_locked_) {
+    camera_->followShift(glm::vec3(transform->t) - camera_->state().focal);
     return;
   }
   const glm::dvec3 delta = transform->t - follow_previous_origin_;
@@ -481,15 +519,42 @@ void SceneViewWidget::reseedFollow() {
   applyFollow();
 }
 
-void SceneViewWidget::recenterOnFollowFrame() {
+void SceneViewWidget::scheduleFollowRetry() {
+  if (follow_retry_pending_ || follow_retry_left_ <= 0) {
+    return;
+  }
+  follow_retry_pending_ = true;
+  QTimer::singleShot(100, this, [this] {
+    follow_retry_pending_ = false;
+    --follow_retry_left_;
+    applyFollow();
+    invalidateContent();
+  });
+}
+
+void SceneViewWidget::recenterOnFollowFrame(float preferred_radius) {
   const auto transform = followTransform(render_time_);
   if (!transform) {
+    if (preferred_radius > 0.0F) {
+      pending_follow_recenter_ = preferred_radius;
+    }
+    follow_retry_left_ = 20;
+    scheduleFollowRetry();
     return;
   }
   const CameraState before = camera_->state();
-  camera_->followShift(glm::vec3(transform->t) - before.focal);
+  if (preferred_radius > 0.0F) {
+    CameraState centered = before;
+    centered.focal = glm::vec3(transform->t);
+    centered.radius = preferred_radius;
+    camera_->adoptState(centered);
+  } else {
+    camera_->followShift(glm::vec3(transform->t) - before.focal);
+  }
   follow_previous_origin_ = transform->t;
   follow_seeded_ = true;
+  follow_pivot_locked_ = true;
+  follow_anchor_lost_ = false;
   follow_anchor_.reset();  // the recenter is the new placement; a seed no longer comes to consume it
   invalidateContent();
   emitPresentationIfChanged(before);

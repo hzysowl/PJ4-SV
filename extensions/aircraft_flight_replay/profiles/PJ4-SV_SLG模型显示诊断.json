@@ -1,0 +1,61 @@
+{
+  "namespace": "flight_replay_slg_mesh_check",
+  "aircraft_type": "fixed_wing",
+  "display_hz": 10,
+  "max_gap_s": 0.6,
+  "wingspan_m": 2,
+  "position": {
+    "frame": "ned",
+    "fields": [
+      "SLG/vehicle_local_position/x",
+      "SLG/vehicle_local_position/y",
+      "SLG/vehicle_local_position/z"
+    ]
+  },
+  "attitude": {
+    "frame": "frd_ned_rpy_rad",
+    "fields": [
+      "SLG/vehicle_attitude/roll",
+      "SLG/vehicle_attitude/pitch",
+      "SLG/vehicle_attitude/yaw"
+    ]
+  },
+  "fixed_wing_mesh_url": "file:///D:/ApplicationProject/OriginalDataPloter/PJ4/PJ4_SV/PJ4SV_Alpha_4.2.1/extensions/aircraft_flight_replay/resources/my_aircraft/meshes/body_static.stl",
+  "fixed_wing_mesh_scale": 1.0,
+  "fixed_wing_mesh_parts": [
+    {
+      "url": "file:///D:/ApplicationProject/OriginalDataPloter/PJ4/PJ4_SV/PJ4SV_Alpha_4.2.1/extensions/aircraft_flight_replay/resources/my_aircraft/meshes/elevator.stl",
+      "kind": "surface",
+      "actuator": "elevator",
+      "pivot_m": [
+        -0.482,
+        0,
+        0.032
+      ],
+      "axis": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "url": "file:///D:/ApplicationProject/OriginalDataPloter/PJ4/PJ4_SV/PJ4SV_Alpha_4.2.1/extensions/aircraft_flight_replay/resources/my_aircraft/meshes/propeller.stl",
+      "kind": "motor",
+      "actuator": "motor_1",
+      "pivot_m": [
+        0.672,
+        0,
+        0
+      ],
+      "axis": [
+        1,
+        0,
+        0
+      ]
+    }
+  ],
+  "actuators": {
+    "surfaces": [],
+    "motors": []
+  }
+}

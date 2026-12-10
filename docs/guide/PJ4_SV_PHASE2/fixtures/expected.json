@@ -1,0 +1,24 @@
+{
+  "synthetic": true,
+  "coordinate_basis": "site_enu, metres",
+  "one_second": {
+    "source_time_ns": {"A": 101000000000, "B": 701000000000},
+    "A_position": [21, 14, 4],
+    "B_position": [27, 13, 4],
+    "B_planner_path_start": [27, 13, 4],
+    "B_planner_path_end": [29, 17, 4],
+    "B_first_depth_point": [26, 16, 4],
+    "B_raw_count": 2,
+    "AB_horizontal_m": 6.082762530298219,
+    "AB_vertical_m": 0,
+    "AB_spatial_m": 6.082762530298219,
+    "B_grid_row_major": [-1, 0, 100, 0, 0, -1],
+    "B_inflated_box_min_xyz": [25, 14, 0],
+    "B_inflated_box_full_size_xyz": [2, 2, 2],
+    "C": "local_only"
+  },
+  "two_seconds": {"B_pose_valid": true, "B_cloud": "missing", "B_plan": "missing", "B_grid_last_session_s": 1, "AB_spatial_m": 5},
+  "three_seconds": {"B_cloud": "empty", "B_cloud_message_present": true, "B_plan": "valid", "B_grid_last_session_s": 1},
+  "four_seconds": {"B_raw_count": 2, "B_first_depth_point": [26, 19, 4], "B_grid_last_session_s": 4, "AB_sampled_min_spatial_m": 3.605551275463989, "B_grid_row_major": [-1, 0, 100, 0, 100, -1]},
+  "legacy": {"packet_count": 3, "packet_offsets": [0,60,88], "packet_types_hex": ["F1", "3D", "E1"], "clock_mode": "ordinal_only"}
+}

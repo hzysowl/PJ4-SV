@@ -1,0 +1,82 @@
+{
+  "fixture_version": 1,
+  "synthetic": true,
+  "site_frame": "site_enu",
+  "unit": "m",
+  "site_clock_epoch_ns": 1800000000000000000,
+  "channels_file": "raw_channels.jsonl",
+  "normalized_transport": "sensing_site_enu.mcap",
+  "rules": {
+    "pose_max_gap_ns": 1000000000,
+    "cloud_max_age_ns": 250000000,
+    "path_max_age_ns": 250000000,
+    "grid": "retain latest recorded snapshot at or before cursor, show age"
+  },
+  "vehicles": [
+    {
+      "vehicle_id": "A",
+      "model": "fixed_wing",
+      "clock_origin_ns": 100000000000,
+      "session_origin_ns": 0,
+      "rate": 1,
+      "site_from_local": {
+        "xyz": [
+          0,
+          0,
+          0
+        ],
+        "xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "vehicle_id": "B",
+      "model": "multirotor",
+      "clock_origin_ns": 700000000000,
+      "session_origin_ns": 0,
+      "rate": 1,
+      "site_from_local": {
+        "xyz": [
+          30,
+          10,
+          0
+        ],
+        "xyzw": [
+          0,
+          0,
+          0.7071067811865476,
+          0.7071067811865476
+        ]
+      },
+      "body_from_depth": {
+        "xyz": [
+          1,
+          0,
+          0
+        ],
+        "xyzw": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "vehicle_id": "C",
+      "model": "vtol",
+      "clock_origin_ns": null,
+      "site_from_local": null
+    }
+  ],
+  "normalized_channels": {
+    "prefix": "/aircraft/<vehicle_id>",
+    "all_frame_ids": "site_enu",
+    "status_source": "raw_channels.jsonl",
+    "note": "C intentionally has no normalized topics. Epoch is synthetic."
+  }
+}

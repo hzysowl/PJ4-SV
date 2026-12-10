@@ -6,9 +6,14 @@
   "origin": {
     "lat_deg": 36.1881,
     "lon_deg": 114.938,
-    "height_m": 48.3207,
+    "height_m": 49.5845,
     "datum": "msl",
-    "vertical_datum": "home_position_alt"
+    "vertical_datum": "vehicle_local_position reference altitude",
+    "source_fields": [
+      "SLG/vehicle_local_position/ref_lat",
+      "SLG/vehicle_local_position/ref_lon",
+      "SLG/vehicle_local_position/ref_alt"
+    ]
   },
   "position": {
     "frame": "ned",
@@ -49,6 +54,35 @@
       "label": "AIR T",
       "field": "SLG/vehicle_air_data/baro_temp_celcius",
       "unit": "C"
+    },
+    {
+      "label": "BAT T",
+      "field": "SLG/battery_status/temperature",
+      "unit": "C"
+    },
+    {
+      "label": "RC1",
+      "field": "SLG/input_rc/values.00",
+      "unit": "us",
+      "max_age_s": 0.5
+    },
+    {
+      "label": "RC2",
+      "field": "SLG/input_rc/values.01",
+      "unit": "us",
+      "max_age_s": 0.5
+    },
+    {
+      "label": "RC3",
+      "field": "SLG/input_rc/values.02",
+      "unit": "us",
+      "max_age_s": 0.5
+    },
+    {
+      "label": "RC4",
+      "field": "SLG/input_rc/values.03",
+      "unit": "us",
+      "max_age_s": 0.5
     }
   ],
   "target": {
@@ -85,20 +119,29 @@
     "model": "embedded_aircraft_parts",
     "field_prefix": "",
     "source_fields": {
-      "rpm": "",
-      "temp": "SLG/vehicle_air_data/baro_temp_celcius",
-      "voltage": "SLG/battery_status/voltage_filtered_v",
-      "current": "SLG/battery_status/current_filtered_a",
-      "command": "SLG/vehicle_attitude_setpoint/pitch_body",
-      "feedback": "SLG/vehicle_attitude/pitch"
-    },
-    "source_scales": {
-      "command": 57.295779513,
-      "feedback": 57.295779513
+      "rpm": {"field": "", "unit": "rpm", "source": "ESC measured RPM", "instance": 1, "value_kind": "missing"},
+      "temp": {"field": "SLG/vehicle_air_data/baro_temp_celcius", "unit": "C", "source": "barometer air temperature", "instance": 1, "value_kind": "measured"},
+      "voltage": {"field": "SLG/battery_status/voltage_filtered_v", "unit": "V", "source": "battery voltage", "instance": 1, "value_kind": "measured"},
+      "current": {"field": "SLG/battery_status/current_filtered_a", "unit": "A", "source": "battery current", "instance": 1, "value_kind": "measured"},
+      "command": {"field": "", "unit": "deg", "source": "calibrated control-surface command", "instance": 1, "value_kind": "missing"},
+      "feedback": {"field": "", "unit": "deg", "source": "measured control-surface position", "instance": 1, "value_kind": "missing"}
     },
     "source_labels": {
-      "temp": {"name": "大气温度", "short": "AIR T", "unit": "C"}
+      "temp": {"name": "气压计温度", "short": "AIR T", "unit": "C"}
     }
+  },
+  "actuators": {
+    "motors": [],
+    "surfaces": [
+      {"id": "servo_output_00", "role": "servo_output_00", "scale": 1, "input_center": 1500, "limit_deg": 30,
+       "bindings": [{"role": "pwm_output", "field": "SLG/actuator_outputs/output.00", "unit": "pwm_us", "source": "servo PWM output", "instance": 1, "value_kind": "pwm_output"}]},
+      {"id": "servo_output_01", "role": "servo_output_01", "scale": 1, "input_center": 1500, "limit_deg": 30,
+       "bindings": [{"role": "pwm_output", "field": "SLG/actuator_outputs/output.01", "unit": "pwm_us", "source": "servo PWM output", "instance": 1, "value_kind": "pwm_output"}]},
+      {"id": "servo_output_02", "role": "servo_output_02", "scale": 1, "input_center": 1500, "limit_deg": 30,
+       "bindings": [{"role": "pwm_output", "field": "SLG/actuator_outputs/output.02", "unit": "pwm_us", "source": "servo PWM output", "instance": 1, "value_kind": "pwm_output"}]},
+      {"id": "servo_output_03", "role": "servo_output_03", "scale": 1, "input_center": 1500, "limit_deg": 30,
+       "bindings": [{"role": "pwm_output", "field": "SLG/actuator_outputs/output.03", "unit": "pwm_us", "source": "servo PWM output", "instance": 1, "value_kind": "pwm_output"}]}
+    ]
   },
   "terrain": {
     "file": "plane_slg_ground.json"

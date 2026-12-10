@@ -1,0 +1,69 @@
+{
+  "aircraft_type": "fixed_wing",
+  "display_hz": 10,
+  "max_gap_s": 0.6,
+  "wingspan_m": 2,
+  "fixed_wing_mesh_url": "file:///D:/ApplicationProject/OriginalDataPloter/PJ4/PJ4_SV/PJ4SV_Alpha_4.2.1/extensions/aircraft_flight_replay/resources/my_aircraft/meshes/body_static.stl",
+  "fixed_wing_mesh_scale": 1.0,
+  "fixed_wing_mesh_parts": [
+    {
+      "url": "file:///D:/ApplicationProject/OriginalDataPloter/PJ4/PJ4_SV/PJ4SV_Alpha_4.2.1/extensions/aircraft_flight_replay/resources/my_aircraft/meshes/elevator.stl",
+      "kind": "surface",
+      "actuator": "elevator",
+      "pivot_m": [
+        -0.482,
+        0,
+        0.032
+      ],
+      "axis": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "url": "file:///D:/ApplicationProject/OriginalDataPloter/PJ4/PJ4_SV/PJ4SV_Alpha_4.2.1/extensions/aircraft_flight_replay/resources/my_aircraft/meshes/propeller.stl",
+      "kind": "motor",
+      "actuator": "motor_1",
+      "pivot_m": [
+        0.672,
+        0,
+        0
+      ],
+      "axis": [
+        1,
+        0,
+        0
+      ]
+    }
+  ],
+  "namespace": "flight_replay_rotor_check",
+  "position": {
+    "frame": "enu",
+    "fields": [
+      "articulated_flight/east_m",
+      "articulated_flight/north_m",
+      "articulated_flight/up_m"
+    ]
+  },
+  "attitude": {
+    "frame": "frd_ned_rpy_deg",
+    "fields": [
+      "articulated_flight/roll_deg",
+      "articulated_flight/pitch_deg",
+      "articulated_flight/yaw_deg"
+    ]
+  },
+  "actuators": {
+    "surfaces": [],
+    "motors": [
+      {
+        "id": "motor_1",
+        "rpm": "articulated_flight/esc_1_rpm",
+        "control": "rpm",
+        "max_rpm": 12000,
+        "direction": 1
+      }
+    ]
+  }
+}

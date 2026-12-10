@@ -739,7 +739,6 @@ ObjectTopicId Scene3DDockWidget::addRobotModelLayer(const QString& urdf_path) {
   return topic_id;
 }
 
-#ifdef PJ_TARGET_WASM
 ObjectTopicId Scene3DDockWidget::addRobotModelLayerFromContent(QString filename, QByteArray bytes) {
   const ObjectTopicId topic_id = allocateLocalLayerId();
   if (topic_id.id == 0) {
@@ -755,7 +754,26 @@ ObjectTopicId Scene3DDockWidget::addRobotModelLayerFromContent(QString filename,
   }
   return topic_id;
 }
-#endif
+
+ObjectTopicId Scene3DDockWidget::addRobotModelLayerFromContent(
+    QString filename, QByteArray bytes, QMap<QString, QByteArray> embedded_assets) {
+  const ObjectTopicId topic_id = allocateLocalLayerId();
+  if (topic_id.id == 0) {
+    return ObjectTopicId{0};
+  }
+  const QString title = filename.isEmpty() ? tr("Robot model") : filename;
+  if (!addTopic(topic_id, sdk::BuiltinObjectType::kRobotDescription, title)) {
+    local_layer_ids_.erase(topic_id.id);
+    return ObjectTopicId{0};
+  }
+  if (auto* layer = dynamic_cast<RobotModelLayer*>(layerFor(topic_id)); layer != nullptr) {
+    // The meshes are offered before the source loads: the parse resolves them from
+    // the in-memory map instead of the (empty) URDF directory.
+    layer->setEmbeddedAssets(std::move(embedded_assets));
+    layer->setSourceFileContent(std::move(filename), std::move(bytes));
+  }
+  return topic_id;
+}
 
 ObjectTopicId Scene3DDockWidget::addRobotModelLayerFromUrl(const QString& url) {
   const ObjectTopicId topic_id = allocateLocalLayerId();
@@ -1101,6 +1119,44 @@ void Scene3DDockWidget::updateSceneBounds() {
   view_->setSceneBounds(scene);
 }
 
+void Scene3DDockWidget::fitContentInFixedFrame() {
+  if (view_ == nullptr) {
+    return;
+  }
+  initial_content_framing_ = false;
+  static const pj::tf::TransformBuffer k_empty_buffer;
+  const pj::tf::TransformBuffer& tf = tf_buffer_ != nullptr ? *tf_buffer_ : k_empty_buffer;
+  const PJ::Timepoint time = PJ::fromRaw(lastTrackerNs().value_or(0));
+  const std::string& fixed = view_->fixedFrame();
+  pj::scene3d::AABB scene;
+  bool fitted = false;
+  for (Scene3DLayer* layer : view_->layers()) {
+    if (layer == nullptr || !layer->info().visible) {
+      continue;
+    }
+    const auto bounds = layer->worldBounds();
+    if (!bounds || !bounds->valid) {
+      continue;
+    }
+    std::string source = layer->sourceFrame().toStdString();
+    if (source.empty()) {
+      source = fixed;
+    }
+    const auto fixed_from_source = pj::scene3d::placeObject(
+        tf, fixed, source, layer->renderStamp(), time, layer->placementHoldFor(source));
+    if (!fixed_from_source) {
+      continue;
+    }
+    scene = pj::scene3d::unionAABB(
+        scene, pj::scene3d::transformedAABB(glm::mat4(fixed_from_source->matrix()), *bounds));
+    fitted = true;
+  }
+  if (fitted && scene.valid) {
+    view_->camera().fitToBoundingBox(scene);
+    view_->invalidateContent();
+  }
+}
+
 void Scene3DDockWidget::refreshView() {
   if (view_ == nullptr) {
     return;
@@ -1137,6 +1193,14 @@ void Scene3DDockWidget::prepareTransformBufferForTopic(ObjectTopicId topic_id) {
   }
   ObjectStore& store = sessionManager()->objectStore();
   const auto dataset_id = store.descriptor(topic_id).dataset_id;
+  // Toolbox-produced object topics may be committed after the plugin's
+  // data-changed callback has already run. By the time the first topic binds,
+  // the FrameTransforms entry is in the store. Cold-drain the complete TF
+  // history when this dataset's buffer has no edges yet: the incremental ingest
+  // tap does not cover parser-less canonical toolbox topics.
+  if (tf_buffer_ == nullptr || tf_buffer_->revision() == 0) {
+    transform_service_->ingestFrameTransformsForDataset(dataset_id);
+  }
   // Record topic -> dataset for layer and config topics so the removal path can tell when the TF-bound dataset has no
   // topics left and rebind.
   scene_topic_datasets_[topic_id.id] = dataset_id;
@@ -1351,9 +1415,9 @@ void Scene3DDockWidget::setFollowFrame(const QString& frame) {
   notifyWorkspaceChanged();
 }
 
-void Scene3DDockWidget::recenterOnFollowFrame() {
+void Scene3DDockWidget::recenterOnFollowFrame(float preferred_radius) {
   if (view_ != nullptr) {
-    view_->recenterOnFollowFrame();
+    view_->recenterOnFollowFrame(preferred_radius);
   }
 }
 

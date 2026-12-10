@@ -2144,20 +2144,146 @@ EmbeddedViewHost MainWindow::makeEmbeddedViewHost() {
     frameDroppedScene3dContent(widget);
     return view;
   };
-  host.configure = [](QWidget* embedded) {
+  // Applies the flight replay's view-only state to an embedded 3D view. The
+  // plugin owns what to show; the host only moves the camera when the mode or
+  // the recenter token changed, so a data tick never discards the user's orbit.
+  const auto apply_flight_view = [](QWidget* embedded, const QVariant& value) {
 #ifdef PJ_WITH_SCENE3D
     auto* scene = qobject_cast<Scene3DDockWidget*>(embedded);
     if (scene == nullptr || scene->sceneView() == nullptr) {
       return;
     }
+    const QVariantMap state = value.toMap();
+    if (state.isEmpty()) {
+      return;
+    }
+    pj::scene3d::SceneViewWidget* view = scene->sceneView();
+    const bool follow = state.value(u"camera"_s, u"follow"_s).toString() != u"route"_s;
+    const QString wanted_camera = follow ? u"follow"_s : u"route"_s;
+    const int token = state.value(u"recenter_token"_s, 0).toInt();
+    const bool camera_changed = embedded->property("_pj_flight_camera").toString() != wanted_camera;
+    const bool token_changed = embedded->property("_pj_flight_recenter_token").toInt() != token;
+    const int fit_route_token = state.value(u"fit_route_token"_s, 0).toInt();
+    const bool fit_route = fit_route_token != 0 &&
+                           embedded->property("_pj_flight_fit_route_token").toInt() != fit_route_token;
+    if (camera_changed) {
+      embedded->setProperty("_pj_flight_camera", wanted_camera);
+    }
+    // A restored workspace can leave the combo on Fly while the plugin still
+    // asks for follow mode. Enforce the complete camera contract on every
+    // update; the setters are no-ops when the state already matches.
     scene->setFixedFrame(u"flight_enu"_s);
-    scene->setFollowFrame(u"aircraft_body"_s);
-    scene->sceneView()->setCameraModel(pj::scene3d::SceneViewWidget::CameraModel::kOrbit);
-    scene->recenterOnFollowFrame();
+    scene->setFollowFrame(follow ? u"aircraft_body"_s : QString());
+    view->setCameraModel(pj::scene3d::SceneViewWidget::CameraModel::kOrbit);
+    if (camera_changed || token_changed) {
+      embedded->setProperty("_pj_flight_recenter_token", token);
+      if (follow) {
+        const double model_span = state.value(u"model_span"_s, 2.0).toDouble();
+        const float recenter_radius = model_span > 0.0
+                                          ? static_cast<float>(std::clamp(model_span * 2.5, 1.0, 400.0))
+                                          : 0.0F;
+        scene->recenterOnFollowFrame(recenter_radius);
+      } else {
+        scene->fitContentInFixedFrame();
+      }
+    }
+    if (fit_route) {
+      embedded->setProperty("_pj_flight_fit_route_token", fit_route_token);
+      scene->fitContentInFixedFrame();
+    }
+
+    // The packaged fixed-wing model: the plugin ships the URDF and its meshes
+    // in the state; rebuild the layer only when the asset revision changes.
+    const QString revision = state.value(u"asset_revision"_s).toString();
+    const QString model_kind = state.value(u"model_kind"_s).toString();
+    const QString urdf = state.value(u"urdf"_s).toString();
+    const double scale = state.value(u"model_scale"_s, 1.0).toDouble();
+    const bool want_urdf = model_kind == u"fixed_wing"_s && !urdf.isEmpty();
+    const bool rebuild = embedded->property("_pj_flight_asset_revision").toString() != revision ||
+                         embedded->property("_pj_flight_asset_scale").toDouble() != scale;
+    if (rebuild) {
+      const uint32_t previous = embedded->property("_pj_flight_urdf_topic").toUInt();
+      if (previous != 0) {
+        scene->detachTopic(ObjectTopicId{previous});
+        embedded->setProperty("_pj_flight_urdf_topic", QVariant::fromValue<uint>(0));
+      }
+      if (want_urdf) {
+        QByteArray bytes = urdf.toUtf8();
+        if (scale > 0.0 && std::abs(scale - 1.0) > 1e-6) {
+          QDomDocument doc;
+          if (doc.setContent(urdf)) {
+            const QString factor = QString::number(scale, 'g', 8);
+            const QDomNodeList meshes = doc.elementsByTagName(u"mesh"_s);
+            for (int i = 0; i < meshes.size(); ++i) {
+              QDomElement mesh = meshes.at(i).toElement();
+              if (!mesh.isNull()) {
+                mesh.setAttribute(u"scale"_s, factor + u" "_s + factor + u" "_s + factor);
+              }
+            }
+            const QDomNodeList origins = doc.elementsByTagName(u"origin"_s);
+            for (int i = 0; i < origins.size(); ++i) {
+              QDomElement origin = origins.at(i).toElement();
+              if (origin.isNull() || !origin.hasAttribute(u"xyz"_s)) {
+                continue;
+              }
+              const QStringList parts = origin.attribute(u"xyz"_s).split(u" "_s, Qt::SkipEmptyParts);
+              if (parts.size() != 3) {
+                continue;
+              }
+              origin.setAttribute(
+                  u"xyz"_s,
+                  QString::number(parts[0].toDouble() * scale, 'g', 8) + u" "_s +
+                      QString::number(parts[1].toDouble() * scale, 'g', 8) + u" "_s +
+                      QString::number(parts[2].toDouble() * scale, 'g', 8));
+            }
+            bytes = doc.toByteArray(-1);
+          }
+        }
+        QMap<QString, QByteArray> assets;
+        const QVariantMap meshes = state.value(u"meshes"_s).toMap();
+        for (auto it = meshes.cbegin(); it != meshes.cend(); ++it) {
+          assets.insert(it.key(), QByteArray::fromBase64(it.value().toString().toUtf8()));
+        }
+        const ObjectTopicId created =
+            scene->addRobotModelLayerFromContent(u"aircraft.urdf"_s, std::move(bytes), std::move(assets));
+        embedded->setProperty("_pj_flight_urdf_topic", QVariant::fromValue<uint>(created.id));
+      }
+      embedded->setProperty("_pj_flight_asset_revision", revision);
+      embedded->setProperty("_pj_flight_asset_scale", scale);
+    }
+
+    const QVariantMap visibility = state.value(u"visibility"_s).toMap();
+    if (!visibility.isEmpty()) {
+      const auto wants = [&visibility](const QString& key, bool fallback) {
+        const QVariant flag = visibility.value(key);
+        return flag.isValid() ? flag.toBool() : fallback;
+      };
+      const uint32_t urdf_topic = embedded->property("_pj_flight_urdf_topic").toUInt();
+      const bool parts = wants(u"parts"_s, true);
+      for (const SceneLayerInfo& info : scene->layers()) {
+        const QString key = info.display_name.section(QLatin1Char('/'), -1);
+        bool visible = info.visible;
+        if (key == u"aircraft"_s) {
+          visible = parts;
+        } else if (key == u"labels"_s) {
+          visible = wants(u"labels"_s, visible);
+        } else if (key == u"status"_s) {
+          visible = wants(u"status"_s, visible);
+        } else {
+          continue;
+        }
+        scene->setLayerVisible(info.topic_id, visible);
+      }
+      if (urdf_topic != 0) {
+        scene->setLayerVisible(ObjectTopicId{urdf_topic}, parts);
+      }
+    }
 #else
-    (void)embedded;
+    (void)embedded;(void)value;
 #endif
   };
+  host.configure=[apply_flight_view](QWidget* embedded) {apply_flight_view(embedded,{});};
+  host.apply_state=apply_flight_view;
   // Every toolbox panel is torn down before the window resets the controller.
   PluginSceneViewsController& scene_views = plugin_plot_tabs_->sceneViews();
   // A detach undoes the topic its attach resolved: by then the name may resolve to
@@ -10532,7 +10658,10 @@ std::shared_ptr<ToolboxPanelSession> MainWindow::buildToolboxPanelSession(
     // Publish worker-fed toolbox TF after the catalog exposes its object topics.
 #ifdef PJ_WITH_SCENE3D
     if (transform_service_ != nullptr) {
-      for (const DatasetId id : ingested_datasets) {
+      // pushOwnedObject() uses the plain write API and reports an empty
+      // ingested list. Its frames still need publishing after the catalog has
+      // exposed the object topic, so refresh TF for every current dataset.
+      for (const DatasetId id : session_->catalogModel().datasetIds()) {
         transform_service_->publishTransforms(id);
       }
     }

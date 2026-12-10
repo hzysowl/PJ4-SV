@@ -18,8 +18,16 @@ using Series=std::vector<Sample>;
 using Reader=std::function<Series(const std::string&)>;
 struct Entry { Time t; std::vector<std::uint8_t> bytes; };
 struct Layer { std::string name,type; std::vector<Entry> entries; };
-struct Build { std::vector<Layer> layers; std::vector<std::string> warnings; std::size_t positions=0,attitudes=0; };
+struct Build {
+  std::vector<Layer> layers;
+  std::vector<std::string> warnings;
+  std::size_t positions=0;
+  std::size_t attitudes=0;
+  std::string aircraft_kind="generic";
+  std::string mapping_details;
+};
 struct BuildOptions {
+  enum class CameraMode { route, follow };
   bool show_parts = true;
   bool show_rpm = true;
   bool show_voltage = true;
@@ -31,7 +39,13 @@ struct BuildOptions {
   std::string surface_source = "feedback";
   std::string status_plane = "camera";
   double model_scale = 1.0;
+  CameraMode camera = CameraMode::follow;
 };
+struct FlightAsset {
+  std::string name;
+  std::vector<std::uint8_t> bytes;
+};
+std::vector<FlightAsset> nativeAssets();
 struct AutoMapResult {
   Json profile;
   std::string source_format;

@@ -235,7 +235,7 @@ void ToolboxPresenter::attachAsFloating(QWidget* content) {
     }
   }
   // Starting size only; the width floor leaves room for a side drawer beside the content.
-  window->resize(qMax(720, window->sizeHint().width()), 620);
+  window->resize(qMax(960, window->sizeHint().width()), 900);
   // Every close (✕, Escape, closeEvent, a plugin's close()) goes through QDialog::done(), which emits finished()
   // while the panel is alive, so the engine is torn down before the deferred deletes run.
   on_window_finished_ = QObject::connect(
@@ -255,6 +255,16 @@ void ToolboxPresenter::attachAsFloating(QWidget* content) {
   window->addTitleBarAction(to_dock_button);
   QObject::connect(to_dock_button, &QAbstractButton::clicked, &shell_, [&shell, id]() {
     shell.withToolbox(id, [](ToolboxPresenter& live) { live.moveToDock(); });
+  });
+  SvgButton* maximize_button = makeChromeButton(u":/resources/svg/maximize.svg"_s, QObject::tr("Maximize floating panel"), window);
+  maximize_button->setObjectName(u"buttonFloatingMaximize"_s);
+  window->addTitleBarAction(maximize_button);
+  QObject::connect(maximize_button, &QAbstractButton::clicked, window, [window]() {
+    if (window->isMaximized()) {
+      window->showNormal();
+    } else {
+      window->showMaximized();
+    }
   });
   window->show();
   shell_.schedulePanelPreviewSync();

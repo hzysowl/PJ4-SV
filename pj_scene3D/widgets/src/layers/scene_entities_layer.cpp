@@ -189,6 +189,38 @@ QString SceneEntitiesLayer::sourceFrame() const {
   return QString::fromStdString(source_frame_);
 }
 
+std::optional<AABB> SceneEntitiesLayer::worldBounds() const {
+  if (source_frame_.empty()) {
+    return std::nullopt;
+  }
+  if (bounds_cache_revision_ == geometry_revision_ && bounds_cache_frame_ == source_frame_) {
+    return bounds_cache_;
+  }
+  AABB bounds;
+  const std::size_t count = std::min(geometry_.frames.size(), geometry_.frame_bounds.size());
+  for (std::size_t index = 0; index < count; ++index) {
+    if (geometry_.frames[index] != source_frame_) {
+      continue;
+    }
+    const MarkerBounds& box = geometry_.frame_bounds[index];
+    if (!box.valid) {
+      continue;
+    }
+    const glm::vec3 lo{static_cast<float>(box.min.x), static_cast<float>(box.min.y), static_cast<float>(box.min.z)};
+    const glm::vec3 hi{static_cast<float>(box.max.x), static_cast<float>(box.max.y), static_cast<float>(box.max.z)};
+    if (!std::isfinite(lo.x) || !std::isfinite(lo.y) || !std::isfinite(lo.z) || !std::isfinite(hi.x) ||
+        !std::isfinite(hi.y) || !std::isfinite(hi.z)) {
+      continue;
+    }
+    expandAABB(bounds, lo);
+    expandAABB(bounds, hi);
+  }
+  bounds_cache_revision_ = geometry_revision_;
+  bounds_cache_frame_ = source_frame_;
+  bounds_cache_ = bounds.valid ? std::optional<AABB>(bounds) : std::nullopt;
+  return bounds_cache_;
+}
+
 QDomElement SceneEntitiesLayer::xmlSaveState(QDomDocument& doc) const {
   QDomElement el = doc.createElement(u"markers"_s);
   el.setAttribute(u"opacity"_s, QString::number(static_cast<double>(overrides_.opacity), 'g', 6));

@@ -15,17 +15,35 @@
 namespace {
 using flight::Json;
 template<typename R> void check(const R& result){if(!result)throw std::runtime_error(std::string(result.error()));}
+// The embedded URDF assets travel to the host as JSON, so binary meshes are base64.
+std::string base64(const std::vector<std::uint8_t>& bytes) {
+  static constexpr char kAlphabet[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;out.reserve((bytes.size()+2)/3*4);
+  for(size_t i=0;i<bytes.size();i+=3) {
+    const std::uint32_t v=(std::uint32_t(bytes[i])<<16)|
+      (i+1<bytes.size()?std::uint32_t(bytes[i+1])<<8:0)|(i+2<bytes.size()?std::uint32_t(bytes[i+2]):0);
+    out.push_back(kAlphabet[(v>>18)&63]);out.push_back(kAlphabet[(v>>12)&63]);
+    out.push_back(i+1<bytes.size()?kAlphabet[(v>>6)&63]:'=');
+    out.push_back(i+2<bytes.size()?kAlphabet[v&63]:'=');
+  }
+  return out;
+}
 
 class Dialog : public PJ::DialogPluginTyped {
 public:
   std::function<void()> refresh,list,generate;
   std::vector<std::pair<PJ::DatasetId,std::string>> datasets;
-  std::string path,status,fields;
+  std::string path,status,fields,mapping_details;
   flight::BuildOptions options;
   flight::Json last_profile=flight::Json::object();
   std::vector<std::string> preview_topics;
   std::string preview_dataset;
   int selected=-1;
+  int recenter_token_=0;
+  bool details=false;
+  bool route_fit_pending_=false;
+  std::size_t last_attitudes_=0;
+  std::string last_model_kind="generic";
   void invoke(const std::function<void()>& fn) {try{if(fn)fn();}catch(const std::exception& e){status="处理失败 / "+std::string(e.what());}}
   std::string manifest() const override{return kReplayManifest;}
   std::string ui_content() const override{return kReplayUi;}
@@ -41,22 +59,69 @@ public:
       .setCurrentIndex("surfaceSource",options.surface_source=="command"?1:0)
       .setItems("statusPlane",{"相机正投影","地面","两者"})
       .setCurrentIndex("statusPlane",options.status_plane=="ground"?1:options.status_plane=="both"?2:0)
+      .setItems("cameraMode",{"全航线","跟随机体"})
+      .setCurrentIndex("cameraMode",options.camera==flight::BuildOptions::CameraMode::route?0:1)
       .setValue("modelScale",options.model_scale)
       .setChecked("showParts",options.show_parts).setChecked("showRpm",options.show_rpm)
       .setChecked("showVoltage",options.show_voltage).setChecked("showTemperature",options.show_temperature)
       .setChecked("showCommand",options.show_command).setChecked("showFeedback",options.show_feedback)
-      .setChecked("showState",options.show_state).setPlainText("fields",fields).setText("status",status)
+      .setChecked("showState",options.show_state).setPlainText("fields",fields)
+      .setPlainText("mappingDetails",mapping_details).setText("status",status)
       .setEnabled("generate",selected>=0)
+      .setCurrentIndex("stageSelector",details?1:0)
+      .setVisible("stageSelector",true)
+      .setVisible("detailsPanel",details).setVisible("fitRoute",true)
       .setFilePicker("browse","选择配置","JSON (*.json)","选择字段和场地配置")
       .setSaveFilePicker("saveProfile","保存当前映射","JSON (*.json)","保存自动映射配置","json");
+    Json view=Json::object();
     if(preview_topics.empty()) {
       w.clearSceneView("scenePreview");
     } else {
       std::vector<PJ::SceneTopic> topics;
       for(const auto& topic:preview_topics)topics.push_back({topic,preview_dataset});
       w.setSceneView("scenePreview",PJ::SceneView{"3d",std::move(topics)});
+      view["visibility"]=Json::object();
+      view["visibility"]["parts"]=options.show_parts;
+      view["visibility"]["labels"]=options.show_rpm||options.show_voltage||options.show_temperature||
+        options.show_command||options.show_feedback;
+      view["visibility"]["status"]=options.show_state;
+      view["model_scale"]=options.model_scale;
+      double model_span=last_profile.value("wingspan_m",2.0);
+      model_span*=last_profile.value("fixed_wing_mesh_scale",1.0);
+      view["model_span"]=model_span*options.model_scale;
+      view["camera"]=options.camera==flight::BuildOptions::CameraMode::route?"route":"follow";
+      view["recenter_token"]=recenter_token_;
+      view["model_kind"]=last_model_kind;
+      view["has_attitude"]=last_attitudes_>0;
+      view["aircraft_replay"]=true;
+      view["fit_route_token"]=route_fit_pending_?++recenter_token_:0;
+      route_fit_pending_=false;
+      // A fixed-wing replay shows the packaged URDF: the host rebuilds the robot
+      // layer from these bytes, scaled by the model scale. A profile that names
+      // its own mesh already draws that mesh through the
+      // replay layer; shipping the packaged URDF as well would overlap two
+      // aircraft bodies, so the profile wins.
+      const bool profile_mesh=last_profile.contains("fixed_wing_mesh_url") &&
+        last_profile["fixed_wing_mesh_url"].is_string() &&
+        !last_profile["fixed_wing_mesh_url"].get<std::string>().empty();
+      if(last_model_kind=="fixed_wing" && !profile_mesh && last_attitudes_>0) {
+        Json meshes=Json::object();
+        for(const auto& asset:flight::nativeAssets()) {
+          if(asset.name=="aircraft.urdf")
+            view["urdf"]=std::string(asset.bytes.begin(),asset.bytes.end());
+          else
+            meshes[asset.name]=base64(asset.bytes);
+        }
+        view["meshes"]=std::move(meshes);
+        view["asset_revision"]="native-1";
+      }
+      else if(last_model_kind=="fixed_wing") {
+        view["asset_revision"]="profile-mesh";
+      }
     }
-    return w.toJson();
+    Json out=Json::parse(w.toJson());
+    if(!view.empty() && out.contains("scenePreview")) out["scenePreview"]["view_state"]=std::move(view);
+    return out.dump();
   }
   bool onTextChanged(std::string_view n,std::string_view v) override {
     if(n!="profile"||path==v)return false;
@@ -82,6 +147,10 @@ public:
       if(i==selected||i<0||size_t(i)>=datasets.size())return false;
       selected=i;invoke(list);return true;
     }
+    if(n=="stageSelector") {
+      if(i==0||i==1)details=i==1;
+      return true;
+    }
     if(n=="aircraftType") {
       static constexpr std::array<std::string_view,4> values={"auto","fixed_wing","multirotor","vtol"};
       if(i<0||size_t(i)>=values.size()||options.aircraft_type==values[i])return false;
@@ -97,6 +166,12 @@ public:
       if(i<0||size_t(i)>=values.size()||options.status_plane==values[i])return false;
       options.status_plane=values[i];return true;
     }
+    if(n=="cameraMode") {
+      if(i!=0&&i!=1)return false;
+      const auto value=i==0?flight::BuildOptions::CameraMode::route:flight::BuildOptions::CameraMode::follow;
+      if(options.camera==value)return false;
+      options.camera=value;++recenter_token_;return true;
+    }
     return false;
   }
   bool onValueChanged(std::string_view n,double value) override {
@@ -111,11 +186,14 @@ public:
     else if(n=="showCommand")options.show_command=checked;
     else if(n=="showFeedback")options.show_feedback=checked;
     else if(n=="showState")options.show_state=checked;
+    else return false;
     return true;
   }
   bool onClicked(std::string_view n) override{
     if(n=="refresh")invoke(refresh);
     else if(n=="generate")invoke(generate);
+    else if(n=="recenter") {++recenter_token_;status="三维视图已重新以飞机为中心。";}
+    else if(n=="fitRoute") {++recenter_token_;route_fit_pending_=true;status="已适配三维视图中的全部可见航线与地面。";}
     else if(n=="clearProfile") {path.clear();status="已切换为自动映射；生成时将从当前日志字段识别数据源和机型。";}
     else return false;
     return true;
@@ -258,6 +336,10 @@ class Toolbox : public PJ::ToolboxPluginBase {
       auto f=fields.find(key);flight::require(f!=fields.end(),"Field missing from the selected dataset: "+key);
       return column(toolboxHost(),f->second,key);
     },d_.options);
+    d_.mapping_details=b.mapping_details;
+    d_.last_attitudes_=b.attitudes;
+    d_.last_model_kind=b.aircraft_kind;
+    ++d_.recenter_token_;
     d_.preview_topics.clear();
     d_.preview_dataset=d_.datasets[d_.selected].second;
     for(const auto& layer:b.layers)d_.preview_topics.push_back(name+"/"+layer.name);
@@ -266,7 +348,8 @@ class Toolbox : public PJ::ToolboxPluginBase {
     if(added && runtimeHostBound()) runtimeHost().notifyDataChanged();
     d_.status=map_summary+" 位置帧 "+std::to_string(b.positions)+"，含姿态帧 "+std::to_string(b.attitudes)+
       "，图层 "+std::to_string(b.layers.size())+"，新增对象 "+std::to_string(added)+
-      "。三维预览已绑定到 "+name+"，固定坐标系为 flight_enu。";
+      "。三维预览已绑定到 "+name+"，固定坐标系为 flight_enu，模型大小倍率 "+
+      std::to_string(d_.options.model_scale)+"。";
     if(!b.warnings.empty()) {
       std::string missing;
       for(size_t i=0;i<b.warnings.size() && i<6;++i) missing+=(i?", ":"")+b.warnings[i];
@@ -285,7 +368,7 @@ public:
       {"show_command",d_.options.show_command},{"show_feedback",d_.options.show_feedback},
       {"show_state",d_.options.show_state},{"aircraft_type",d_.options.aircraft_type},
       {"surface_source",d_.options.surface_source},{"status_plane",d_.options.status_plane},
-      {"model_scale",d_.options.model_scale}}}}.dump();
+      {"model_scale",d_.options.model_scale},{"camera",d_.options.camera==flight::BuildOptions::CameraMode::route?"route":"follow"}}}}.dump();
   }
   PJ::Status loadConfig(std::string_view s) override{
     if(s.empty())return PJ::okStatus();
@@ -306,6 +389,10 @@ public:
       d_.options.surface_source=o.value("surface_source",d_.options.surface_source);
       d_.options.status_plane=o.value("status_plane",d_.options.status_plane);
       d_.options.model_scale=o.value("model_scale",d_.options.model_scale);
+      const auto camera=o.value("camera",std::string(d_.options.camera==flight::BuildOptions::CameraMode::route?"route":"follow"));
+      if(camera!="route" && camera!="follow")return PJ::unexpected("Invalid replay camera");
+      d_.options.camera=camera=="route"?flight::BuildOptions::CameraMode::route:flight::BuildOptions::CameraMode::follow;
+      ++d_.recenter_token_;
     }
     return PJ::okStatus();
   }

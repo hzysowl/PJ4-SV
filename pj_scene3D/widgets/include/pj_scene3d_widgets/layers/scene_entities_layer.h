@@ -8,6 +8,7 @@
 #include <QStringList>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -62,6 +63,10 @@ class SceneEntitiesLayer : public Scene3DLayer, public ModelRenderable {
   [[nodiscard]] PJ::SceneLayerInfo info() const override;
   [[nodiscard]] PJ::Range<PJ::Timepoint> timeRange() const override;
   [[nodiscard]] QStringList fallbackFrames() const override;
+  // Source-frame extent of the marker primitives currently decoded for
+  // sourceFrame(). Marker groups in other frames are placed separately by the
+  // renderer and deliberately do not widen this single-frame box.
+  [[nodiscard]] std::optional<AABB> worldBounds() const override;
   [[nodiscard]] SceneContributions sceneContributions() override {
     return {.markers = this, .models = this};
   }
@@ -339,6 +344,11 @@ class SceneEntitiesLayer : public Scene3DLayer, public ModelRenderable {
   bool decode_dirty_ = false;
   MarkerGeometry geometry_;
   std::uint64_t geometry_revision_ = 0;
+  // worldBounds() caches the union of the decoded frame boxes; recomputed only
+  // when a new batch lands or the primary frame changes.
+  mutable std::uint64_t bounds_cache_revision_ = std::numeric_limits<std::uint64_t>::max();
+  mutable std::string bounds_cache_frame_;
+  mutable std::optional<AABB> bounds_cache_;
   LatestWinsWorker<DecodeRequest, DecodeResult> decode_worker_{
       this, &SceneEntitiesLayer::expandBatch, [this](DecodeResult result) { onDecodeFinished(std::move(result)); }};
 };

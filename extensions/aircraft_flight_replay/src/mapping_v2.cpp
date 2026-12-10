@@ -94,6 +94,16 @@ Json motor(const std::string& field,size_t index,const std::string& control) {
   return item;
 }
 
+Json binding(const std::string& role,const std::string& field,const std::string& unit,
+             const std::string& value_kind,const std::string& source,
+             const std::string& raw_field={},const std::string& estimated_from={}) {
+  Json item={{"role",role},{"field",field},{"unit",unit},{"instance",1},
+             {"value_kind",value_kind},{"source",source},{"validity_fields",Json::array()}};
+  if(!raw_field.empty()) item["raw_field"]=raw_field;
+  item["estimated_from"]=estimated_from.empty()?Json(nullptr):Json(estimated_from);
+  return item;
+}
+
 Json motorList(const std::vector<std::string>& fields,const std::string& type,
                AutoMapResult& result) {
   Json motors=Json::array();
@@ -152,54 +162,59 @@ Json motorList(const std::vector<std::string>& fields,const std::string& type,
 Json surfaceList(const std::vector<std::string>& fields,const std::string& type,
                  const std::string& source,AutoMapResult& result) {
   Json surfaces=Json::array();
-  auto findSurface=[&](const std::string& id)->Json* {
-    for(auto& item:surfaces) if(item.value("id",std::string{})==id) return &item;
-    return nullptr;
-  };
-  auto addSurface=[&](const std::string& id,const std::string& command,
-                      const std::string& feedback,double scale,double center,double limit) {
-    if(command.empty() && feedback.empty()) return;
-    auto* item=findSurface(id);
-    if(!item) {
-      surfaces.push_back({{"id",id},{"role",id},{"command",""},{"feedback",""},
-                          {"scale",scale},{"input_center",center},{"limit_deg",limit}});
-      item=&surfaces.back();
+  auto findMeasured=[&](std::initializer_list<std::string_view> names) {
+    for(const auto& field:fields) {
+      bool named=false;
+      for(const auto name:names) if(field.find(name)!=std::string::npos) {named=true;break;}
+      if(!named) continue;
+      const bool measured=field.find("feedback")!=std::string::npos ||
+                          field.find("position")!=std::string::npos ||
+                          field.find("deflection")!=std::string::npos ||
+                          field.find("angle")!=std::string::npos;
+      const bool notOutput=field.find("RCOU/")==std::string::npos &&
+                           field.find("RCIN/")==std::string::npos &&
+                           field.find("setpoint")==std::string::npos;
+      if(measured && notOutput) return field;
     }
-    if(!command.empty()) (*item)["command"]=command;
-    if(!feedback.empty()) (*item)["feedback"]=feedback;
-    (*item)["scale"]=scale;
-    (*item)["input_center"]=center;
-    (*item)["limit_deg"]=limit;
-    if(!command.empty()) addMatch(result,id+" command",command);
-    if(!feedback.empty()) addMatch(result,id+" feedback",feedback);
+    return std::string{};
+  };
+  auto addSurface=[&](const std::string& id,const std::string& role,
+                      const std::string& command,const std::string& pwm,
+                      const std::string& feedback,double scale,double center,double limit) {
+    if(command.empty() && pwm.empty() && feedback.empty()) return;
+    Json item={{"id",id},{"role",role},{"scale",scale},{"input_center",center},
+               {"limit_deg",limit},{"bindings",Json::array()}};
+    if(!command.empty()) {
+      auto b=binding("command",command,"pwm_us","rc_input","RC input");
+      item["command"]=b;item["bindings"].push_back(b);
+      addMatch(result,id+" RC input",command);
+    }
+    if(!pwm.empty()) {
+      auto b=binding("pwm_output",pwm,"pwm_us","pwm_output","servo PWM output",pwm,
+                     "linear PWM calibration");
+      item["pwm_output"]=b;item["bindings"].push_back(b);
+      addMatch(result,id+" servo PWM",pwm);
+    }
+    if(!feedback.empty()) {
+      auto b=binding("feedback",feedback,"deg","measured","measured surface feedback");
+      item["feedback"]=b;item["bindings"].push_back(b);
+      addMatch(result,id+" measured feedback",feedback);
+    }
+    surfaces.push_back(std::move(item));
   };
 
-  if(source!="ardupilot_bin") {
-    constexpr double rad_to_deg=57.29577951308232;
-    auto roll_command=findAny(fields,{"vehicle_attitude_setpoint/roll_body","vehicle_attitude_setpoint/roll"});
-    auto pitch_command=findAny(fields,{"vehicle_attitude_setpoint/pitch_body","vehicle_attitude_setpoint/pitch"});
-    auto yaw_command=findAny(fields,{"vehicle_attitude_setpoint/yaw_body","vehicle_attitude_setpoint/yaw"});
-    auto roll_feedback=findAny(fields,{"vehicle_attitude/roll"});
-    auto pitch_feedback=findAny(fields,{"vehicle_attitude/pitch"});
-    auto yaw_feedback=findAny(fields,{"vehicle_attitude/yaw"});
-    addSurface("elevator",pitch_command,pitch_feedback,rad_to_deg,0.,30.);
-    addSurface("aileron_left",roll_command,roll_feedback,rad_to_deg,0.,35.);
-    addSurface("aileron_right",roll_command,roll_feedback,rad_to_deg,0.,35.);
-    addSurface("rudder",yaw_command,yaw_feedback,rad_to_deg,0.,35.);
-  } else if(type=="fixed_wing") {
-    constexpr double pwm_to_deg=.05;
-    auto channel=[&](int n) {
-      const auto c=std::to_string(n);
-      return std::pair{findAny(fields,{std::string_view{"APM/RCIN/C"+c}}),
-                       findAny(fields,{std::string_view{"APM/RCOU/C"+c}})};
+  // Whole-aircraft attitude and attitude setpoints are not control-surface
+  // position measurements and must never be presented as surface feedback.
+  if(source=="ardupilot_bin" && type=="fixed_wing") {
+    auto command=[&](int n) {
+      return findAny(fields,{std::string_view{"APM/RCIN/C"+std::to_string(n)}});
     };
-    auto [left_command,left_feedback]=channel(1);
-    auto [elevator_command,elevator_feedback]=channel(2);
-    auto [rudder_command,rudder_feedback]=channel(4);
-    addSurface("aileron_left",left_command,left_feedback,pwm_to_deg,1500.,30.);
-    addSurface("aileron_right",left_command,left_feedback,pwm_to_deg,1500.,30.);
-    addSurface("elevator",elevator_command,elevator_feedback,pwm_to_deg,1500.,30.);
-    addSurface("rudder",rudder_command,rudder_feedback,pwm_to_deg,1500.,30.);
+    auto output=[&](int n) {
+      return findAny(fields,{std::string_view{"APM/RCOU/C"+std::to_string(n)}});
+    };
+    addSurface("aileron","aileron",command(1),output(1),findMeasured({"aileron"}),1.,1500.,30.);
+    addSurface("elevator","elevator",command(2),output(2),findMeasured({"elevator"}),1.,1500.,30.);
+    addSurface("rudder","rudder",command(4),output(4),findMeasured({"rudder"}),1.,1500.,30.);
   }
   return surfaces;
 }
@@ -228,22 +243,22 @@ AutoMapResult autoMap(const Json& seed,const std::vector<std::string>& fields,
   auto local_x=findAny(fields,{"vehicle_local_position/x"});
   auto local_y=findAny(fields,{"vehicle_local_position/y"});
   auto local_z=findAny(fields,{"vehicle_local_position/z"});
+  auto ref_lat=findAny(fields,{"vehicle_local_position/ref_lat"});
+  auto ref_lon=findAny(fields,{"vehicle_local_position/ref_lon"});
+  auto ref_alt=findAny(fields,{"vehicle_local_position/ref_alt"});
+  const bool have_reference=!ref_lat.empty()&&!ref_lon.empty()&&!ref_alt.empty();
   const bool have_geo=!geo_lat.empty()&&!geo_lon.empty()&&!geo_alt.empty();
   const bool have_local=!local_x.empty()&&!local_y.empty()&&!local_z.empty();
   const bool prefer_geo=result.source_format=="ardupilot_bin" || numericOrigin(p) || !have_local;
 
   if(have_geo && prefer_geo) {
     p["position"]={{"frame","geo_msl"},{"fields",{geo_lat,geo_lon,geo_alt}}};
-    if(!p.contains("origin") || !p["origin"].is_object()) {
-      p["origin"]={{"lat_deg",nullptr},{"lon_deg",nullptr},{"height_m",nullptr},
-                   {"datum","msl"},{"vertical_datum","auto: first valid position sample"}};
-    }
     addMatch(result,"position latitude",geo_lat);
     addMatch(result,"position longitude",geo_lon);
     addMatch(result,"position altitude",geo_alt);
     result.manual.push_back(numericOrigin(p)
       ? "已保留原 origin；请确认 POS/Alt 与 origin 的垂直基准一致。"
-      : "生成时将用首帧经纬高补写临时 origin；正式分析前请核对高度基准。");
+      : "未找到已核实原点；地理坐标层需要同架次 reference/home 字段，不能用首帧经纬高冒充原点。");
   } else if(have_local) {
     Json position={{"frame","ned"},{"fields",{local_x,local_y,local_z}}};
     auto xy_valid=findAny(fields,{"vehicle_local_position/xy_valid"});
@@ -256,12 +271,18 @@ AutoMapResult autoMap(const Json& seed,const std::vector<std::string>& fields,
     if(!z_reset.empty()) position["constant_fields"].push_back(z_reset);
     p["position"]=std::move(position);
     addMatch(result,"local position",local_x+", "+local_y+", "+local_z);
-    result.manual.push_back("本地 NED 轨迹已按 x=东、y=北、z=下转换；请确认原点与场地高程一致。");
+    if(!numericOrigin(p) && have_reference) {
+      p["origin"]={{"source_fields",{ref_lat,ref_lon,ref_alt}},{"datum","msl"},
+                   {"vertical_datum","vehicle_local_position reference altitude"}};
+      addMatch(result,"reference origin",ref_lat+", "+ref_lon+", "+ref_alt);
+      result.manual.push_back("参考原点来自同架次 vehicle_local_position ref_lat/ref_lon/ref_alt；生成时读取同步参考值。");
+    } else {
+      result.manual.push_back(numericOrigin(p)
+        ? "本地 NED 轨迹已按 ENU=(y,x,-z) 转换，并沿用已保存原点。"
+        : "本地 NED 轨迹保留；未找到同架次参考原点，地理目标和地形将省略并给出警告。");
+    }
   } else if(have_geo) {
     p["position"]={{"frame","geo_msl"},{"fields",{geo_lat,geo_lon,geo_alt}}};
-    if(!p.contains("origin") || !p["origin"].is_object())
-      p["origin"]={{"lat_deg",nullptr},{"lon_deg",nullptr},{"height_m",nullptr},
-                   {"datum","msl"},{"vertical_datum","auto: first valid position sample"}};
     addMatch(result,"global position",geo_lat+", "+geo_lon+", "+geo_alt);
   } else {
     result.manual.push_back("未找到完整位置字段；请手工填写 position。");
@@ -285,7 +306,7 @@ AutoMapResult autoMap(const Json& seed,const std::vector<std::string>& fields,
       addMatch(result,"attitude quaternion",q0+", "+q1+", "+q2+", "+q3);
       result.manual.push_back("四元数已按 q[0]=w、q[1..3]=x,y,z 识别；请用转弯段核对方向。");
     } else {
-      result.manual.push_back("未找到完整姿态；模型将保持水平。");
+      result.manual.push_back("未找到完整姿态；姿态未知，只显示位置/航迹和静态轮廓。");
     }
   }
 
@@ -302,11 +323,14 @@ AutoMapResult autoMap(const Json& seed,const std::vector<std::string>& fields,
                                "battery_status/voltage_v"});
   auto current=findAny(fields,{"APM/BAT/#0/Curr","battery_status/current_filtered_a",
                                "battery_status/current_a"});
-  auto temperature=findAny(fields,{"APM/BAT/#0/Temp","vehicle_air_data/baro_temp_celcius",
-                                   "battery_status/temperature"});
+  auto baro_temperature=findAny(fields,{"vehicle_air_data/baro_temp_celcius"});
+  auto battery_temperature=findAny(fields,{"APM/BAT/#0/Temp","battery_status/temperature"});
+  auto esc_temperature=findAny(fields,{"APM/ESC/#0/Temp","esc_status/esc[0].temperature"});
   setState(p,"BAT V",voltage,"V");addMatch(result,"battery voltage",voltage);
   setState(p,"BAT I",current,"A");addMatch(result,"battery current",current);
-  setState(p,"TEMP",temperature,"C");addMatch(result,"temperature",temperature);
+  setState(p,"AIR T",baro_temperature,"C");addMatch(result,"barometer temperature",baro_temperature);
+  setState(p,"BAT T",battery_temperature,"C");addMatch(result,"battery temperature",battery_temperature);
+  setState(p,"ESC T",esc_temperature,"C");addMatch(result,"ESC temperature",esc_temperature);
 
   Json parts=objectOrEmpty(p,"parts");
   parts["model"]="embedded_aircraft_parts";
@@ -319,10 +343,15 @@ AutoMapResult autoMap(const Json& seed,const std::vector<std::string>& fields,
   };
   fillSource("voltage",voltage);
   fillSource("current",current);
-  fillSource("temp",temperature);
-  fillSource("feedback",pitch);
-  fillSource("command",findAny(fields,{"vehicle_attitude_setpoint/pitch_body",
-                                       "vehicle_attitude_setpoint/pitch"}));
+  fillSource("temp",esc_temperature);
+  // Older generated profiles used these aliases for vehicle attitude and
+  // setpoint. Remove them rather than presenting aircraft attitude as a
+  // measured elevator position.
+  for(const auto* key:{"feedback","command"}) {
+    if(!sources.contains(key) || !sources[*key].is_string()) continue;
+    const auto field=sources[*key].get<std::string>();
+    if(field.find("vehicle_attitude")!=std::string::npos) sources.erase(key);
+  }
   p["parts"]=std::move(parts);
 
   Json actuators=objectOrEmpty(p,"actuators");

@@ -1,0 +1,152 @@
+{
+  "namespace": "flight_replay_custom_fixed_slg",
+  "aircraft_type": "fixed_wing",
+  "fixed_wing_mesh_url": "file:///D:/ApplicationProject/OriginalDataPloter/PJ4/PJ4_SV/PJ4SV_Alpha_4.2.1/extensions/aircraft_flight_replay/resources/my_aircraft/meshes/body.stl",
+  "fixed_wing_mesh_scale": 1.0,
+  "display_hz": 10,
+  "max_gap_s": 0.6,
+  "wingspan_m": 2,
+  "origin": {
+    "lat_deg": 36.1881,
+    "lon_deg": 114.938,
+    "height_m": 49.5845,
+    "datum": "msl",
+    "vertical_datum": "vehicle_local_position reference altitude",
+    "source_fields": [
+      "SLG/vehicle_local_position/ref_lat",
+      "SLG/vehicle_local_position/ref_lon",
+      "SLG/vehicle_local_position/ref_alt"
+    ]
+  },
+  "position": {
+    "frame": "ned",
+    "fields": [
+      "SLG/vehicle_local_position/x",
+      "SLG/vehicle_local_position/y",
+      "SLG/vehicle_local_position/z"
+    ],
+    "valid_fields": [
+      "SLG/vehicle_local_position/xy_valid",
+      "SLG/vehicle_local_position/z_valid"
+    ],
+    "constant_fields": [
+      "SLG/vehicle_local_position/xy_reset_counter",
+      "SLG/vehicle_local_position/z_reset_counter"
+    ]
+  },
+  "attitude": {
+    "frame": "frd_ned_rpy_rad",
+    "fields": [
+      "SLG/vehicle_attitude/roll",
+      "SLG/vehicle_attitude/pitch",
+      "SLG/vehicle_attitude/yaw"
+    ]
+  },
+  "state": [
+    {
+      "label": "BAT V",
+      "field": "SLG/battery_status/voltage_filtered_v",
+      "unit": "V"
+    },
+    {
+      "label": "BAT I",
+      "field": "SLG/battery_status/current_filtered_a",
+      "unit": "A"
+    },
+    {
+      "label": "AIR T",
+      "field": "SLG/vehicle_air_data/baro_temp_celcius",
+      "unit": "C"
+    },
+    {
+      "label": "BAT T",
+      "field": "SLG/battery_status/temperature",
+      "unit": "C"
+    },
+    {
+      "label": "RC1",
+      "field": "SLG/input_rc/values.00",
+      "unit": "us",
+      "max_age_s": 0.5
+    },
+    {
+      "label": "RC2",
+      "field": "SLG/input_rc/values.01",
+      "unit": "us",
+      "max_age_s": 0.5
+    },
+    {
+      "label": "RC3",
+      "field": "SLG/input_rc/values.02",
+      "unit": "us",
+      "max_age_s": 0.5
+    },
+    {
+      "label": "RC4",
+      "field": "SLG/input_rc/values.03",
+      "unit": "us",
+      "max_age_s": 0.5
+    }
+  ],
+  "target": {
+    "kind": "active_waypoint",
+    "frame": "geo_msl",
+    "fields": [
+      "SLG/position_setpoint_triplet/current/lat",
+      "SLG/position_setpoint_triplet/current/lon",
+      "SLG/position_setpoint_triplet/current/alt"
+    ],
+    "valid_fields": [
+      "SLG/position_setpoint_triplet/current/valid"
+    ],
+    "max_age_s": 14.2
+  },
+  "mission": {
+    "frame": "geo_msl",
+    "source": "按本架次 current 目标切换顺序去重，共 11 个航点；不是 QGC 原始任务文件",
+    "points": [
+      {"id": "WP01", "xyz": [36.1910928, 114.9387958, 128.320693969727]},
+      {"id": "WP02", "xyz": [36.1931572, 114.9395608, 149.531616210938]},
+      {"id": "WP03", "xyz": [36.1941798, 114.9417019, 149.531616210938]},
+      {"id": "WP04", "xyz": [36.1933837, 114.9451685, 149.531616210938]},
+      {"id": "WP05", "xyz": [36.1913587, 114.9455034, 149.531616210938]},
+      {"id": "WP06", "xyz": [36.1824891, 114.9414179, 149.531616210938]},
+      {"id": "WP07", "xyz": [36.1790885, 114.9396418, 149.531616210938]},
+      {"id": "WP08", "xyz": [36.1790543, 114.9354973, 149.531616210938]},
+      {"id": "WP09", "xyz": [36.180972, 114.9338859, 149.531616210938]},
+      {"id": "WP10", "xyz": [36.1830279, 114.9346263, 149.531616210938]},
+      {"id": "WP11", "xyz": [36.1861589, 114.9363561, 149.531616210938]}
+    ]
+  },
+  "parts": {
+    "model": "embedded_aircraft_parts",
+    "field_prefix": "",
+    "source_fields": {
+      "rpm": {"field": "", "unit": "rpm", "source": "ESC measured RPM", "instance": 1, "value_kind": "missing"},
+      "temp": {"field": "SLG/vehicle_air_data/baro_temp_celcius", "unit": "C", "source": "barometer air temperature", "instance": 1, "value_kind": "measured"},
+      "voltage": {"field": "SLG/battery_status/voltage_filtered_v", "unit": "V", "source": "battery voltage", "instance": 1, "value_kind": "measured"},
+      "current": {"field": "SLG/battery_status/current_filtered_a", "unit": "A", "source": "battery current", "instance": 1, "value_kind": "measured"},
+      "command": {"field": "", "unit": "deg", "source": "calibrated control-surface command", "instance": 1, "value_kind": "missing"},
+      "feedback": {"field": "", "unit": "deg", "source": "measured control-surface position", "instance": 1, "value_kind": "missing"}
+    },
+    "source_labels": {
+      "temp": {"name": "气压计温度", "short": "AIR T", "unit": "C"}
+    }
+  },
+  "actuators": {
+    "motors": [],
+    "surfaces": [
+      {"id": "servo_output_00", "role": "servo_output_00", "scale": 1, "input_center": 1500, "limit_deg": 30,
+       "bindings": [{"role": "pwm_output", "field": "SLG/actuator_outputs/output.00", "unit": "pwm_us", "source": "servo PWM output", "instance": 1, "value_kind": "pwm_output"}]},
+      {"id": "servo_output_01", "role": "servo_output_01", "scale": 1, "input_center": 1500, "limit_deg": 30,
+       "bindings": [{"role": "pwm_output", "field": "SLG/actuator_outputs/output.01", "unit": "pwm_us", "source": "servo PWM output", "instance": 1, "value_kind": "pwm_output"}]},
+      {"id": "servo_output_02", "role": "servo_output_02", "scale": 1, "input_center": 1500, "limit_deg": 30,
+       "bindings": [{"role": "pwm_output", "field": "SLG/actuator_outputs/output.02", "unit": "pwm_us", "source": "servo PWM output", "instance": 1, "value_kind": "pwm_output"}]},
+      {"id": "servo_output_03", "role": "servo_output_03", "scale": 1, "input_center": 1500, "limit_deg": 30,
+       "bindings": [{"role": "pwm_output", "field": "SLG/actuator_outputs/output.03", "unit": "pwm_us", "source": "servo PWM output", "instance": 1, "value_kind": "pwm_output"}]}
+    ]
+  },
+  "terrain": {
+    "file": "plane_slg_ground.json"
+  }
+}

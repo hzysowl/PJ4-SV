@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PJ4-SV 回放设计参考</title>
+<style>body{margin:16px;max-width:1260px;margin-inline:auto;padding-inline:10px;}</style>
+<div id="pj4-sensor-view" lang="zh-CN">
+<style>
+#pj4-sensor-view{color-scheme:light dark;--sv-bg:light-dark(#eef2ef,#16262c);--sv-pane:light-dark(#fafcfb,#1a2b31);--sv-ink:light-dark(#1b333b,#edf5f2);--sv-mid:light-dark(#4c6568,#bfd1cd);--sv-line:light-dark(#cbdad4,#405954);--sv-active:light-dark(#174c54,#ace6e0);--sv-on:light-dark(#fff,#183036);--sv-raw:light-dark(#087f9a,#66d4e4);--sv-route:light-dark(#793fab,#d2b3f7);--sv-occupied:light-dark(#425565,#94b2be);--sv-free:light-dark(#eef6f3,#263e3b);--sv-unknown:light-dark(#d9e1df,#3c494e);--sv-ring:light-dark(#db964c,#e5a85c);background:var(--sv-bg);color:var(--sv-ink);border:1px solid var(--sv-line);border-radius:8px;overflow:hidden;font:14px/1.45 system-ui,"Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums;}
+#pj4-sensor-view *{box-sizing:border-box;}#pj4-sensor-view [hidden]{display:none!important;}
+#pj4-sensor-view header,#pj4-sensor-view .sv-row,#pj4-sensor-view .sv-heading,#pj4-sensor-view .sv-foot{display:flex;align-items:center;flex-wrap:wrap;gap:5px 9px;}
+#pj4-sensor-view header{padding:7px 12px;min-height:43px;background:var(--sv-pane);border-bottom:1px solid var(--sv-line);}
+#pj4-sensor-view header strong{font-size:16px;color:var(--sv-active);}
+#pj4-sensor-view h2,#pj4-sensor-view h3{font-weight:600;margin:0;}
+#pj4-sensor-view h2{font-size:16px;padding-inline-start:8px;border-inline-start:1px solid var(--sv-line);}
+#pj4-sensor-view h3{font-size:14px;}
+#pj4-sensor-view .sv-body{display:grid;gap:8px;padding:8px;}
+#pj4-sensor-view .sv-tools{justify-content:space-between;padding:0 1px;}
+#pj4-sensor-view .sv-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:8px;align-items:start;}
+#pj4-sensor-view .sv-pane{border:1px solid var(--sv-line);border-radius:5px;background:var(--sv-pane);overflow:hidden;min-width:0;}
+#pj4-sensor-view .sv-heading,#pj4-sensor-view .sv-foot{justify-content:space-between;padding:5px 8px;min-height:33px;}
+#pj4-sensor-view .sv-heading{border-bottom:1px solid var(--sv-line);}#pj4-sensor-view .sv-foot{border-top:1px solid var(--sv-line);}
+#pj4-sensor-view .sv-sub,#pj4-sensor-view .sv-foot,#pj4-sensor-view label{font-size:12px;color:var(--sv-mid);}
+#pj4-sensor-view button,#pj4-sensor-view select{background:var(--sv-pane);color:var(--sv-ink);font:inherit;font-size:12px;line-height:1.3;padding:4px 8px;min-height:27px;border:1px solid var(--sv-line);border-radius:4px;}
+#pj4-sensor-view button:hover,#pj4-sensor-view select:hover{border-color:var(--sv-active);}
+#pj4-sensor-view button[aria-pressed=true],#pj4-sensor-view .sv-main{background:var(--sv-active);color:var(--sv-on);border-color:var(--sv-active);}
+#pj4-sensor-view .sv-option{display:inline-flex;gap:4px;align-items:center;margin-right:2px;}
+#pj4-sensor-view input{accent-color:var(--sv-active);}
+#pj4-sensor-view canvas{display:block;width:100%;height:295px;}
+#pj4-sensor-view #sv-gridmap{height:223px;}
+#pj4-sensor-view .sv-key{display:inline-flex;gap:4px;align-items:center;white-space:nowrap;}
+#pj4-sensor-view .sv-key i{display:inline-block;width:10px;height:10px;border:1px solid var(--sv-line);}
+#pj4-sensor-view .sv-key .occupied{background:var(--sv-occupied);}#pj4-sensor-view .sv-key .space{background:var(--sv-free);}#pj4-sensor-view .sv-key .unknown{background:var(--sv-unknown);}#pj4-sensor-view .sv-key .ring{background:var(--sv-ring);}
+#pj4-sensor-view .sv-key .points{border:0;border-radius:50%;background:var(--sv-raw);}#pj4-sensor-view .sv-key .route{height:0;width:15px;border:0;border-top:2px dashed var(--sv-route);}
+#pj4-sensor-view .sv-data{padding:4px 8px;display:grid;gap:3px;min-height:70px;}
+#pj4-sensor-view .sv-transport{padding:7px 9px;}
+#pj4-sensor-view #sv-clock{min-width:56px;font-size:17px;font-weight:600;color:var(--sv-active);}
+#pj4-sensor-view #sv-time{min-width:80px;flex:1;margin:0;}
+@media(max-width:650px){#pj4-sensor-view .sv-grid{grid-template-columns:minmax(0,1fr);}#pj4-sensor-view canvas{height:248px;}#pj4-sensor-view #sv-gridmap{height:206px;}}
+@media(max-width:370px){#pj4-sensor-view .sv-body{padding:5px;}#pj4-sensor-view label{font-size:12px;}}
+@media(pointer:coarse){#pj4-sensor-view button,#pj4-sensor-view select,#pj4-sensor-view .sv-option,#pj4-sensor-view input[type=range]{min-height:42px;}}
+</style>
+<header><strong>PJ4-SV</strong><h2>感知与规划回放</h2><span class="sv-sub">同场架次 · 合成数据</span></header>
+<div class="sv-body">
+  <div class="sv-row sv-tools">
+    <div class="sv-row" role="group" aria-label="回放范围"><button type="button" data-mode="single" aria-pressed="false">单机</button><button type="button" data-mode="fleet" aria-pressed="true">多机</button><label>焦点 <select id="sv-aircraft"><option value="A">A · 固定翼</option><option value="B" selected>B · 多旋翼</option><option value="C">C · 复合翼</option></select></label></div>
+    <div class="sv-row"><label>场景点云 <select id="sv-clouds"><option value="selected">仅焦点机</option><option value="all">所有可用机</option></select></label></div>
+  </div>
+  <div class="sv-grid">
+    <section class="sv-pane">
+      <div class="sv-heading"><h3>三维场景</h3><div class="sv-row" role="group" aria-label="图层"><label class="sv-option"><input data-layer="raw" type="checkbox" checked> 原始点云</label><label class="sv-option"><input data-layer="map" type="checkbox" checked> 栅格</label><label class="sv-option"><input data-layer="ring" type="checkbox" checked> 膨胀</label><label class="sv-option"><input data-layer="plan" type="checkbox" checked> 规划路径</label></div></div>
+      <canvas id="sv-world" role="img" aria-label="多机位置、传感器点云与规划路径的三维叠加图"></canvas>
+      <div class="sv-foot"><div class="sv-row"><span class="sv-key"><i class="points"></i>观测点</span><span class="sv-key"><i class="route"></i>局部规划</span><span>实线 已飞航迹</span></div><span id="sv-visible"></span></div>
+    </section>
+    <section class="sv-pane">
+      <div class="sv-heading"><h3 id="sv-grid-title">B 机 · 障碍栅格</h3><select id="sv-map-kind" aria-label="障碍栅格来源"><option value="history">累计占据图</option><option value="instant">即时障碍</option></select></div>
+      <canvas id="sv-gridmap" role="img" aria-label="选中飞机的障碍栅格俯视"></canvas>
+      <div class="sv-foot"><div class="sv-row"><span class="sv-key"><i class="occupied"></i>占据</span><span class="sv-key"><i class="space"></i>已观测空闲</span><span class="sv-key"><i class="unknown"></i>未知</span><span class="sv-key"><i class="ring"></i>膨胀</span></div></div>
+      <div class="sv-data sv-sub"><span id="sv-reading"></span><span id="sv-mapping"></span><span id="sv-planning"></span></div>
+    </section>
+  </div>
+  <section class="sv-pane" aria-label="会话时间轴"><div class="sv-row sv-transport"><button type="button" class="sv-main" id="sv-play">播放</button><output id="sv-clock" for="sv-time">8.00 s</output><input id="sv-time" type="range" min="0" max="96" value="32" step="1" aria-label="会话时间"><span class="sv-sub">24.00 s</span></div>
+    <div class="sv-foot"><span>事件定位</span><div class="sv-row"><button type="button" data-step="3">3 s · 接近障碍</button><button type="button" data-step="8">8 s · 绕障</button><button type="button" data-step="14">14 s · B 点云缺帧</button></div></div>
+  </section>
+</div>
+<script>
+(function(){
+function sensorReplay(){
+  const width=48, height=30, end=24;
+  const obstacles=[{x:19,y:9,w:5,d:5,h:5.5},{x:31,y:17,w:5,d:5,h:7},{x:13,y:20,w:4,d:5,h:4.5},{x:39,y:7,w:3,d:8,h:6},{x:26,y:4,w:4,d:3,h:3.8}];
+  const craft={A:{type:'固定翼', sensor:'深度点云', path:[[2,4],[12,6],[21,5],[33,4],[46,4]], z:7.5, cone:1.0, reach:19},
+               B:{type:'多旋翼', sensor:'深度点云 · diff_ego 示例', path:[[3,11],[12,11],[19,17],[30,13],[45,16]], z:3.6, cone:1.45, reach:17},
+               C:{type:'复合翼', sensor:'飞控位置日志', path:[[4,27],[14,27],[24,25],[34,27],[45,26]], z:11, cone:0, reach:0}};
+  const round=x=>Math.round(x*4)/4, cap=(x,a,b)=>Math.min(b,Math.max(a,x)), lerp=(a,b,u)=>a.map((x,i)=>x+(b[i]-x)*u);
+  const inside=(x,y)=>x>=0&&x<width&&y>=0&&y<height;
+  function pose(id,t){const a=craft[id],s=cap(t,0,end)/6,i=Math.min(3,Math.floor(s)),xy=lerp(a.path[i],a.path[i+1],s-i);return [...xy,a.z+.18*Math.sin(t/3)];}
+  function yaw(id,t){const l=pose(id,t-.32),r=pose(id,t+.32);return Math.atan2(r[1]-l[1],r[0]-l[0]);}
+  const frameMissing=(id,t)=>id==='C'||(id==='B'&&t>=13&&t<16);
+  const index=(x,y)=>Math.floor(y)*width+Math.floor(x);
+  function makeFrame(id,t){
+    if(frameMissing(id,t))return null;
+    const a=craft[id],p=pose(id,t),angle=yaw(id,t),full=[],free=new Set(),hits=new Set();
+    for(let i=0;i<57;i++){
+      const direction=angle+(i/56-.5)*a.cone, cs=Math.cos(direction),sn=Math.sin(direction);let last=0;
+      for(let r=.6;r<=a.reach;r+=.19){
+        const x=p[0]+cs*r,y=p[1]+sn*r;if(!inside(x,y))break;
+        last=r;const box=obstacles.find(o=>x>=o.x&&x<o.x+o.w&&y>=o.y&&y<o.y+o.d&&o.h+(id==='A'?2:0)>p[2]-3);
+        if(box){hits.add(index(x,y));for(let j=0;j<13;j++){const jitter=Math.sin(i*2.1+j*4.6+t*.5)*.09;const z=.25+box.h*(j+.25+.42*Math.sin(j*2.2+i+1.4))/13;full.push([x+jitter,y-jitter,z]);}break;}
+        free.add(index(x,y));if((i+Math.round(r*5)*3)%13===0)full.push([x,y,.07+.05*Math.sin(x*2+y)]);
+      }
+      if(i%6===0&&last>2){const d=last*.72;full.push([p[0]+cs*d,p[1]+sn*d,2.3+.3*Math.sin(i+t)]);}
+    }
+    return {p,angle,full,free,hits};
+  }
+  const sources={};
+  for(const id of Object.keys(craft)){
+    const accumulated=new Map(),frames=[];
+    for(let step=0;step<=end*4;step++){
+      const t=step/4, f=makeFrame(id,t);
+      if(f){for(const k of f.free)if(!accumulated.has(k))accumulated.set(k,0);for(const k of f.hits)accumulated.set(k,1);}
+      frames.push({f,history:new Map(accumulated)});
+    }
+    sources[id]=frames;
+  }
+  function at(id,t){return sources[id][Math.round(cap(t,0,end)*4)];}
+  function occupancy(id,t,kind){const v=at(id,t);if(kind==='history')return v.history;const result=new Map();if(v.f){for(const k of v.f.free)result.set(k,0);for(const k of v.f.hits)result.set(k,1);}return result;}
+  function inflated(map){const rings=new Set();for(const [k,v] of map){if(v!==1)continue;const x=k%width,y=Math.floor(k/width);for(let j=-2;j<3;j++)for(let i=-2;i<3;i++){if(i*i+j*j>4||!inside(x+i,y+j))continue;const cell=index(x+i,y+j);if(map.get(cell)!==1)rings.add(cell);}}return rings;}
+  function planner(id,t){if(id!=='B'||frameMissing(id,t))return [];const points=[];for(let i=0;i<28;i++){const q=pose(id,Math.min(end,t+(i+1)/4));q[1]+=1.1*Math.sin(Math.PI*(i+1)/28);points.push(q);}return [pose(id,t),...points];}
+  return {width,height,end,craft,pose,yaw,at,occupancy,inflated,planner,obstacles,round,cap,frameMissing};
+}
+
+function sensorDrawing(D){
+  const themes=[{base:'#eaf0ec',paper:'#fafcfb',line:'#cbdad4',ink:'#1b333b',mid:'#4b6367',free:'#eef6f3',unknown:'#d9e1df',hit:'#425565',ring:'#d89245',raw:'#087f9a',ground:'#5d9ca4',high:'#176396',plan:'#793fab',a:'#b3682a',b:'#007a73',c:'#64729e',white:'#fbfffe'},
+    {base:'#213235',paper:'#1a2b31',line:'#3f5959',ink:'#edf5f2',mid:'#bdd1cd',free:'#263e3b',unknown:'#3c494e',hit:'#94b2be',ring:'#e5a85c',raw:'#66d4e4',ground:'#548f9d',high:'#91cefa',plan:'#d2b3f7',a:'#e8aa74',b:'#6fe0ce',c:'#b0bdfa',white:'#172c30'}];
+  const font='"Noto Sans CJK SC","Microsoft YaHei",system-ui,sans-serif';
+  function init(g,w,h,c){g.clearRect(0,0,w,h);g.fillStyle=c;g.fillRect(0,0,w,h);g.lineCap='round';g.lineJoin='round';}
+  function path(g,a,color,w=1,dash=[]){if(a.length<2)return;g.beginPath();g.moveTo(a[0][0],a[0][1]);for(const p of a.slice(1))g.lineTo(p[0],p[1]);g.lineWidth=w;g.strokeStyle=color;g.setLineDash(dash);g.stroke();g.setLineDash([]);}
+  function poly(g,a,color){g.beginPath();g.moveTo(a[0][0],a[0][1]);for(const p of a.slice(1))g.lineTo(p[0],p[1]);g.closePath();g.fillStyle=color;g.fill();}
+  function dot(g,p,r,c,edge){g.beginPath();g.arc(p[0],p[1],r,0,Math.PI*2);g.fillStyle=c;g.fill();if(edge){g.strokeStyle=edge;g.lineWidth=1.3;g.stroke();}}
+  function text(g,v,x,y,c,weight=500,align='left'){g.font=weight+' 12px '+font;g.fillStyle=c;g.textAlign=align;g.textBaseline='middle';g.fillText(v,x,y);}
+  function tag(g,v,x,y,c,bg){g.font='600 12px '+font;const size=g.measureText(v).width+10;g.fillStyle=bg;g.beginPath();g.roundRect(x,y-9,size,18,4);g.fill();text(g,v,x+5,y,c,600);}
+  function cell(k){const x=k%D.width,y=Math.floor(k/D.width);return [[x,y,0],[x+1,y,0],[x+1,y+1,0],[x,y+1,0]];}
+  function layerCell(g,map,ring,P,S,c){
+    if(S.layers.map){g.globalAlpha=.52;for(const [k,v] of map)if(v===0)poly(g,cell(k).map(P),c.free);g.globalAlpha=1;}
+    if(S.layers.ring){g.globalAlpha=.45;for(const k of ring)poly(g,cell(k).map(P),c.ring);g.globalAlpha=1;}
+    if(S.layers.map)for(const [k,v] of map)if(v===1)poly(g,cell(k).map(P),c.hit);
+  }
+  function arrow(g,p,heading,P,color,c,sel){const at=P(p),n=P([p[0]+Math.cos(heading),p[1]+Math.sin(heading),p[2]]);g.save();g.translate(...at);g.rotate(Math.atan2(n[1]-at[1],n[0]-at[0]));dot(g,[0,0],sel?9:6.5,color,c.white);poly(g,[[5,0],[-3,-3.5],[-2,0],[-3,3.5]],c.white);g.restore();}
+  function scene(g,w,h,S,map,ring){
+    const c=themes[+S.dark];init(g,w,h,c.base);
+    const raw=([x,y,z=0])=>[.94*x+.37*y,.17*x-.65*y-.91*z];
+    const bounds=[[0,0,0],[D.width,D.height,0],[0,D.height,0],[D.width,0,0],[0,D.height,13],[D.width,D.height,13]].map(raw);
+    const x=bounds.map(p=>p[0]),y=bounds.map(p=>p[1]),lo=[Math.min(...x),Math.min(...y)],hi=[Math.max(...x),Math.max(...y)];
+    const s=Math.min((w-34)/(hi[0]-lo[0]),(h-58)/(hi[1]-lo[1]));
+    const P=p=>{const [x,y]=raw(p);return [w/2+s*(x-(hi[0]+lo[0])/2),h*.48+s*(y-(hi[1]+lo[1])/2)];};
+    poly(g,[[0,0],[0,D.height],[D.width,D.height],[D.width,0]].map(P),c.unknown);
+    for(let x=0;x<=D.width;x+=3)path(g,[P([x,0]),P([x,D.height])],c.line,.7);
+    for(let y=0;y<=D.height;y+=3)path(g,[P([0,y]),P([D.width,y])],c.line,.7);
+    layerCell(g,map,ring,P,S,c);
+    const craft=S.mode==='single'?[S.id]:Object.keys(D.craft);
+    if(S.layers.raw)for(const id of (S.allCloud&&S.mode==='fleet'?craft:[S.id])){
+      const f=D.at(id,S.t).f;if(!f)continue;
+      const a=D.craft[id],o=f.p,r=a.reach;const angle=f.angle;const cone=[o];
+      for(let i=0;i<=16;i++){const t=angle+(i/16-.5)*a.cone;cone.push([o[0]+Math.cos(t)*r,o[1]+Math.sin(t)*r,o[2]]);}
+      g.globalAlpha=.105;poly(g,cone.map(P),c.raw);g.globalAlpha=1;
+      const points=f.full.map(p=>[P(p),p[2]]).sort((a,b)=>a[1]-b[1]);
+      for(const [q,z] of points){g.globalAlpha=id===S.id?(z<.3?.6:.8):.48;dot(g,q,z<.3?1.2:1.8,id===S.id?(z<.3?c.ground:z>3.3?c.high:c.raw):c[id.toLowerCase()]);}
+      g.globalAlpha=1;
+    }
+    for(const id of craft){const p=D.pose(id,S.t),q=P(p),col=c[id.toLowerCase()],track=[];for(let t=0;t<=S.t;t+=.25)track.push(P(D.pose(id,t)));path(g,track,c.paper,4.4);path(g,track,col,2.35);path(g,[q,P([p[0],p[1],0])],col,1,[2,4]);}
+    const planning=D.planner(S.id,S.t);if(S.layers.plan&&planning.length){path(g,planning.map(P),c.paper,4);path(g,planning.map(P),c.plan,2.6,[6,4]);}
+    for(const id of craft){const p=D.pose(id,S.t),q=P(p),col=c[id.toLowerCase()];arrow(g,p,D.yaw(id,S.t),P,col,c,id===S.id);tag(g,id,D.cap(q[0]+11,4,w-24),D.cap(q[1]-13,12,h-12),col,c.paper);}
+    const o=P([0,0]),n=P([0,6]),e=P([6,0]);path(g,[o,n],c.ink,1.3);path(g,[o,e],c.ink,1.3);text(g,'N',n[0]-7,n[1]-6,c.ink);text(g,'E',e[0]+4,e[1]+5,c.ink);
+    text(g,'局部 ENU · m',w-10,h-13,c.mid,500,'right');
+  }
+  function grid(g,w,h,S,map,ring){
+    const c=themes[+S.dark];init(g,w,h,c.base);const sc=Math.min((w-17)/D.width,(h-22)/D.height),ox=(w-sc*D.width)/2,oy=(h+sc*D.height)/2;
+    const P=p=>[ox+p[0]*sc,oy-p[1]*sc];
+    poly(g,[[0,0],[0,D.height],[D.width,D.height],[D.width,0]].map(P),c.unknown);
+    for(let x=0;x<=D.width;x+=6)path(g,[P([x,0]),P([x,D.height])],c.line,.7);
+    for(let y=0;y<=D.height;y+=6)path(g,[P([0,y]),P([D.width,y])],c.line,.7);
+    layerCell(g,map,ring,P,S,c);
+    const planning=D.planner(S.id,S.t);if(S.layers.plan&&planning.length){path(g,planning.map(P),c.paper,4);path(g,planning.map(P),c.plan,2.1,[5,3]);}
+    const p=D.pose(S.id,S.t);arrow(g,p,D.yaw(S.id,S.t),P,c[S.id.toLowerCase()],c,true);
+    const a=P([D.width-10,0]),b=P([D.width,0]);path(g,[[a[0],h-10],[b[0],h-10]],c.ink,1.1);text(g,'10 m',a[0]-5,h-10,c.mid,500,'right');
+  }
+  return {scene,grid};
+}
+
+const root=document.getElementById('pj4-sensor-view');
+const $=id=>root.querySelector('#sv-'+id), each=sel=>[...root.querySelectorAll(sel)];
+const put=(id,value)=>$(id).textContent=value;
+const D=sensorReplay(), V=sensorDrawing(D), theme=window.matchMedia('(prefers-color-scheme: dark)');
+const S={id:'B',mode:'fleet',kind:'history',t:8,dark:theme.matches,allCloud:false,layers:{raw:true,map:true,ring:true,plan:true}};
+let playing=null, timer=null;
+function paint(id,draw,map,ring){
+  const el=$(id),{width,height}=el.getBoundingClientRect();if(width<2||height<2)return;
+  const density=Math.min(window.devicePixelRatio||1,2),w=Math.round(width*density),h=Math.round(height*density);
+  if(el.width!==w||el.height!==h){el.width=w;el.height=h;}
+  const g=el.getContext('2d');g.setTransform(w/width,0,0,h/height,0,0);draw(g,width,height,S,map,ring);
+}
+function render(){
+  const record=D.at(S.id,S.t), map=D.occupancy(S.id,S.t,S.kind), rings=S.layers.ring?D.inflated(map):new Set();
+  const frame=record.f, occupied=[...map.values()].filter(v=>v===1).length;
+  const lastFrame=S.id==='B'&&S.t>=13&&S.t<16, onlyPose=S.id==='C';
+  paint('world',V.scene,map,rings);paint('gridmap',V.grid,map,rings);
+  const count=S.mode==='fleet'?3:1;put('visible',count+' 架机 · 地图 '+S.id);
+  put('grid-title',S.id+' 机 · 障碍栅格');put('clock',S.t.toFixed(2)+' s');
+  put('reading',frame?D.craft[S.id].sensor+' · '+frame.full.length+' 点':onlyPose?'此架次仅有飞控日志':'当前点云帧缺失 · 飞行位置仍有效');
+  put('mapping',onlyPose?'此架次无建图数据':lastFrame&&S.kind==='instant'?'即时障碍缺测':(lastFrame?'累计图更新至 12.75 s · ':'1 m 栅格 · ')+occupied+' 个占据格'+(S.layers.ring?' · 2 m 膨胀示意':''));
+  put('planning',D.planner(S.id,S.t).length?'局部规划 · 当前有记录':S.id==='B'?'当前规划帧缺失':'未接入局部规划日志');
+  $('time').value=Math.round(S.t*4);$('time').setAttribute('aria-valuetext',S.t.toFixed(2)+' 秒');
+  $('clouds').disabled=S.mode==='single';
+  $('world').setAttribute('aria-label',count+' 架飞机，焦点 '+S.id+'。'+$('reading').textContent);
+  $('gridmap').setAttribute('aria-label',$('grid-title').textContent+'。'+$('mapping').textContent);
+  for(const b of each('[data-mode]'))b.setAttribute('aria-pressed',String(b.dataset.mode===S.mode));
+}
+function stop(){if(timer!==null)cancelAnimationFrame(timer);timer=null;playing=null;put('play','播放');}
+function seek(t){stop();S.t=D.cap(D.round(t),0,D.end);render();}
+function tick(now){if(!playing)return;const next=Math.min(D.end,D.round(playing.t+(now-playing.start)/1000));if(next!==S.t){S.t=next;render();}if(S.t===D.end)stop();else timer=requestAnimationFrame(tick);}
+for(const b of each('[data-mode]'))b.addEventListener('click',()=>{S.mode=b.dataset.mode;render();});
+for(const b of each('[data-step]'))b.addEventListener('click',()=>{if(Number(b.dataset.step)===14){S.id='B';$('aircraft').value='B';}seek(Number(b.dataset.step));});
+for(const q of each('[data-layer]'))q.addEventListener('change',()=>{S.layers[q.dataset.layer]=q.checked;render();});
+$('aircraft').addEventListener('change',e=>{S.id=e.target.value;render();});
+$('map-kind').addEventListener('change',e=>{S.kind=e.target.value;render();});
+$('clouds').addEventListener('change',e=>{S.allCloud=e.target.value==='all';render();});
+$('time').addEventListener('input',e=>seek(Number(e.target.value)/4));
+$('play').addEventListener('click',()=>{if(playing){stop();return;}if(S.t===D.end)seek(0);playing={t:S.t,start:performance.now()};put('play','暂停');timer=requestAnimationFrame(tick);});
+const retheme=e=>{S.dark=e.matches;render();};if(theme.addEventListener)theme.addEventListener('change',retheme);else if(theme.addListener)theme.addListener(retheme);
+if(window.ResizeObserver){const resize=new window.ResizeObserver(render);resize.observe($('world'));resize.observe($('gridmap'));}else window.addEventListener('resize',render);
+render();
+
+})();
+</script>
+</div>
+
+</html>

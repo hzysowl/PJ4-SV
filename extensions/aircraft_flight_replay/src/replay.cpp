@@ -4,6 +4,7 @@
 #include "aircraft_elevator_stl.hpp"
 #include "aircraft_motor_stl.hpp"
 #include "aircraft_parts_json.hpp"
+#include "aircraft_urdf.hpp"
 #include <pj_base/builtin/frame_transforms_codec.hpp>
 #include <pj_base/builtin/grid_map_codec.hpp>
 #include <pj_base/builtin/poses_in_frame_codec.hpp>
@@ -19,26 +20,24 @@
 #include <vector>
 
 namespace flight {
+std::vector<FlightAsset> nativeAssets() {
+  const auto asset=[](const char* name,const auto& bytes) {
+    return FlightAsset{name,std::vector<std::uint8_t>(bytes,bytes+std::size(bytes))};
+  };
+  return {
+    asset("aircraft.urdf",kAircraftUrdf),
+    asset("meshes/base_link.stl",kAircraftBaseLinkStl),
+    asset("meshes/motor_1.stl",kAircraftMotorStl),
+    asset("meshes/battery_1.stl",kAircraftBatteryStl),
+    asset("meshes/elevator.stl",kAircraftElevatorStl),
+  };
+}
 namespace {
 using namespace PJ::sdk;
 const std::string world="flight_enu";
 const ColorRGBA blue{39,144,225,255},amber{239,138,35,255},violet{166,84,190,255},green{43,147,111,255},
   unknown{102,115,122,255};
 using Values=std::array<double,4>;
-std::string displayVariant(const BuildOptions& options) {
-  uint64_t hash=14695981039346656037ULL;
-  const auto append=[&](std::string_view text) {
-    for(const unsigned char c:text) hash=(hash^c)*1099511628211ULL;
-    hash=(hash^0xffU)*1099511628211ULL;
-  };
-  append(options.aircraft_type);append(options.surface_source);append(options.status_plane);
-  for(bool enabled:{options.show_parts,options.show_rpm,options.show_voltage,options.show_temperature,
-                    options.show_command,options.show_feedback,options.show_state}) {
-    hash=(hash^(enabled?1U:0U))*1099511628211ULL;
-  }
-  append(std::to_string(options.model_scale));
-  return std::to_string(hash);
-}
 struct Row { Time t; Values v{}; bool valid=true; };
 using Rows=std::vector<Row>;
 Time ticks(double sec) {
@@ -118,6 +117,61 @@ std::optional<Quat> at(const Rows& att,Time t,Time gap) {
   auto a=b-1;auto dt=elapsed(a->t,b->t);
   if(!a->valid || !b->valid || dt>gap) return {};
   return slerp(asQuat(*a),asQuat(*b),double(elapsed(a->t,t)/dt));
+}
+bool numericOrigin(const Json& cfg) {
+  if(!cfg.contains("origin") || !cfg["origin"].is_object()) return false;
+  const auto& origin=cfg["origin"];
+  for(const auto* key:{"lat_deg","lon_deg","height_m"}) {
+    if(!origin.contains(key) || !origin[key].is_number()) return false;
+    if(!std::isfinite(origin[key].get<double>())) return false;
+  }
+  return std::abs(origin["lat_deg"].get<double>())<=90. &&
+         std::abs(origin["lon_deg"].get<double>())<=180.;
+}
+
+std::optional<std::array<double,3>> firstSynchronizedReference(
+    const std::vector<std::string>& fields,const Reader& read) {
+  std::array<Series,3> columns;
+  for(size_t i=0;i<fields.size();++i) columns[i]=sorted(read(fields[i]),fields[i]);
+  for(const auto& anchor:columns[0]) {
+    std::array<double,3> value{};
+    value[0]=anchor.value;
+    bool same_time=std::isfinite(value[0]);
+    for(size_t i=1;i<columns.size() && same_time;++i) {
+      const auto it=std::lower_bound(columns[i].begin(),columns[i].end(),anchor.t,
+        [](const Sample& sample,Time t){return sample.t<t;});
+      same_time=it!=columns[i].end() && it->t==anchor.t && std::isfinite(it->value);
+      if(same_time) value[i]=it->value;
+    }
+    if(same_time) return value;
+  }
+  return {};
+}
+
+bool resolveOrigin(Json& cfg,const Reader& read,Build& result) {
+  if(numericOrigin(cfg)) return true;
+  if(!cfg.contains("origin") || !cfg["origin"].is_object()) return false;
+  const auto& origin=cfg["origin"];
+  if(!origin.contains("source_fields") || !origin["source_fields"].is_array() ||
+     origin["source_fields"].size()!=3) return false;
+  try {
+    const auto fields=origin["source_fields"].get<std::vector<std::string>>();
+    const auto value=firstSynchronizedReference(fields,read);
+    if(!value) {
+      result.warnings.push_back("reference origin fields have no synchronized finite sample; "
+                                "geographic layers are omitted");
+      return false;
+    }
+    cfg["origin"]["lat_deg"]=(*value)[0];
+    cfg["origin"]["lon_deg"]=(*value)[1];
+    cfg["origin"]["height_m"]=(*value)[2];
+    cfg["origin"]["resolved_from_log"]=true;
+    return true;
+  } catch(const std::exception& e) {
+    result.warnings.push_back("reference origin cannot be read: "+std::string(e.what())+
+                              "; geographic layers are omitted");
+    return false;
+  }
 }
 SceneEntity entity(const char* id,Time t){SceneEntity e;e.id=id;e.frame_id=world;e.timestamp_ns=t;return e;}
 Entry pack(Time t,SceneEntity e){SceneEntities s;s.entities.push_back(std::move(e));return {t,PJ::serializeSceneEntities(s)};}
@@ -309,9 +363,11 @@ Layer ground(const Json& cfg,const std::filesystem::path& base,Time t) {
   m.data={reinterpret_cast<const uint8_t*>(cells.data()),cells.size()*sizeof(float)};
   return {"terrain","kGridMap",{{t,PJ::serializeGridMap(m)}}};
 }
-struct State { std::string label,unit; Time age; Series values; };
+struct State { std::string label,unit,field; Time age; Series values; };
 struct Metric {
   std::string id,name,short_name,field,unit;
+  std::string role,source,value_kind="measured",raw_field,estimated_from;
+  int instance=1;
   Vec anchor;
   Time age;
   Series values;
@@ -338,11 +394,29 @@ struct MotorSpec {
 };
 struct SurfaceSpec {
   std::string id,role;
-  std::string command_field,feedback_field;
   double limit_deg=30.;
   double scale=1.;
   double input_center=0.;
-  Series command,feedback;
+  struct Binding {
+    std::string role,field,unit="deg",value_kind="missing",source,raw_field,estimated_from;
+    int instance=1;
+    Series values;
+    bool usable(bool feedback_mode) const {
+      if(field.empty() || values.empty() || value_kind=="missing" || value_kind=="unverified")
+        return false;
+      return feedback_mode ? value_kind=="measured" :
+        (value_kind=="command" || value_kind=="estimated" ||
+         value_kind=="rc_input" || value_kind=="pwm_output");
+    }
+  };
+  Binding command,feedback,pwm_output;
+  std::vector<const Binding*> bindings() const {
+    std::vector<const Binding*> out;
+    if(!command.field.empty()) out.push_back(&command);
+    if(!pwm_output.field.empty()) out.push_back(&pwm_output);
+    if(!feedback.field.empty()) out.push_back(&feedback);
+    return out;
+  }
 };
 struct TiltSpec {
   std::string field;
@@ -357,6 +431,83 @@ struct AircraftRig {
   std::vector<SurfaceSpec> surfaces;
   std::optional<TiltSpec> tilt;
 };
+
+std::string joinFields(const Json& group,const char* key="fields") {
+  std::string out;
+  for(const auto& field:group.value(key,std::vector<std::string>{})) {
+    if(!out.empty()) out+=", ";
+    out+=field;
+  }
+  return out.empty()?"<missing>":out;
+}
+void appendMappingDetails(Build& result,const Json& cfg,const Rows& pos,const Rows& att,
+                          const Rows& target,const std::vector<State>& states,
+                          const std::vector<Part>& parts,const AircraftRig& rig) {
+  std::ostringstream out;
+  out<<"FLIGHT ENU = (+East, +North, +Up); source NED is converted as (y, x, -z).\n";
+  if(cfg.contains("origin") && cfg["origin"].is_object()) {
+    const auto& origin=cfg["origin"];
+    out<<"ORIGIN / ";
+    if(origin.contains("source_fields"))
+      out<<"source_fields=["<<joinFields(origin,"source_fields")<<"]; ";
+    else
+      out<<"numeric="<<origin.value("lat_deg",0.)<<", "<<origin.value("lon_deg",0.)<<", "
+         <<origin.value("height_m",0.)<<" m; ";
+    out<<"datum="<<origin.value("datum",std::string("unknown"))<<" / "
+       <<origin.value("vertical_datum",std::string("unknown"))<<"\n";
+  } else {
+    out<<"ORIGIN / missing (local geometry remains available; geographic layers require a verified origin)\n";
+  }
+  if(cfg.contains("position")) {
+    const auto& group=cfg["position"];
+    out<<"POSITION / frame="<<group.value("frame",std::string("unknown"))
+       <<" / field="<<joinFields(group)<<" / samples="<<pos.size()<<"\n";
+  }
+  if(cfg.contains("attitude")) {
+    const auto& group=cfg["attitude"];
+    out<<"ATTITUDE / frame="<<group.value("frame",std::string("unknown"))
+       <<" / field="<<joinFields(group)<<" / samples="<<att.size()<<"\n";
+  } else {
+    out<<"ATTITUDE / missing / validity=unknown\n";
+  }
+  if(cfg.contains("target")) {
+    const auto& group=cfg["target"];
+    out<<"TARGET / frame="<<group.value("frame",std::string("unknown"))
+       <<" / field="<<joinFields(group)<<" / samples="<<target.size()<<"\n";
+  }
+  for(const auto& state:states) {
+    out<<"STATE / label="<<state.label<<" / unit="<<(state.unit.empty()?"<none>":state.unit)
+       <<" / samples="<<state.values.size()<<" / source_field="<<state.field<<"\n";
+  }
+  for(const auto& part:parts) {
+    for(const auto& metric:part.metrics) {
+      const bool has_values=!metric.values.empty();
+      out<<"PART / part="<<part.id<<" / field="<<metric.id
+         <<" / source_field="<<(metric.field.empty()?"<missing>":metric.field)
+         <<" / unit="<<(metric.unit.empty()?"<none>":metric.unit)
+         <<" / source="<<(metric.source.empty()?"mapping":metric.source)
+         <<" / instance="<<metric.instance
+         <<" / value_kind="<<metric.value_kind
+         <<" / validity="<<(has_values?std::to_string(metric.values.size())+" samples":"missing")
+         <<"\n";
+    }
+  }
+  for(const auto& surface:rig.surfaces) {
+    for(const auto* binding:surface.bindings()) {
+      if(binding->field.empty()) continue;
+      const bool has_values=!binding->values.empty();
+      out<<"PART / part="<<surface.id<<" / field="<<binding->role
+         <<" / source_field="<<binding->field
+         <<" / unit="<<(binding->unit.empty()?"<none>":binding->unit)
+         <<" / source="<<(binding->source.empty()?"mapping":binding->source)
+         <<" / instance="<<binding->instance
+         <<" / value_kind="<<binding->value_kind
+         <<" / validity="<<(has_values?std::to_string(binding->values.size())+" samples":"missing")
+         <<"\n";
+    }
+  }
+  result.mapping_details=out.str();
+}
 
 Quat axisAngle(Vec axis,double angle) {
   double n=std::hypot(axis.x,axis.y,axis.z);
@@ -401,7 +552,7 @@ std::optional<Reading> readingAt(const Metric& m,Time t) {
 }
 [[maybe_unused]] std::string metricText(const Metric& m,const std::optional<Reading>& r) {
   if(!r)return m.name+"  -- [缺测]";
-  std::ostringstream out;out<<std::fixed<<std::setprecision(m.id=="rpm"||m.id=="temp"?0:(m.id=="voltage"||m.id=="current"?2:1));
+  std::ostringstream out;out<<std::fixed<<std::setprecision(m.id=="rpm"?0:(m.id=="voltage"||m.id=="current"?2:1));
   out<<m.name<<"  "<<r->value;
   if(!m.unit.empty())out<<" "<<m.unit;
   if(r->held)out<<" [保持]";
@@ -409,7 +560,8 @@ std::optional<Reading> readingAt(const Metric& m,Time t) {
 }
 std::string metricTextAscii(const Metric& m,const std::optional<Reading>& r) {
   if(!r)return m.short_name+" -- [MISSING]";
-  std::ostringstream out;out<<std::fixed<<std::setprecision(m.id=="rpm"||m.id=="temp"?0:(m.id=="voltage"||m.id=="current"?2:1));
+  if(m.value_kind=="unverified")return m.short_name+" -- [UNVERIFIED]";
+  std::ostringstream out;out<<std::fixed<<std::setprecision(m.id=="rpm"?0:(m.id=="voltage"||m.id=="current"?2:1));
   out<<m.short_name<<"  "<<r->value;
   if(!m.unit.empty())out<<" "<<m.unit;
   if(r->held)out<<" [HOLD]";
@@ -439,6 +591,67 @@ Series readMotion(const Reader& read,const std::string& field,double scale,
     result.warnings.push_back(role+" ("+field+"): "+e.what());
     return {};
   }
+}
+
+void applyValidityFields(Series& values,const Json& binding,const Reader& read,
+                         const std::string& role,Build& result) {
+  const auto masks=binding.value("validity_fields",std::vector<std::string>{});
+  for(const auto& field:masks) {
+    try {
+      const auto valid=sorted(read(field),field);
+      size_t j=0;
+      for(auto& sample:values) {
+        while(j<valid.size() && valid[j].t<sample.t) ++j;
+        if(j==valid.size() || valid[j].t!=sample.t || !std::isfinite(valid[j].value) || valid[j].value==0.)
+          sample.value=std::numeric_limits<double>::quiet_NaN();
+      }
+    } catch(const std::exception& e) {
+      result.warnings.push_back(role+" validity ("+field+"): "+e.what());
+    }
+  }
+}
+
+SurfaceSpec::Binding readSurfaceBinding(const Json& item,const std::string& key,
+                                        const std::string& role,const Reader& read,
+                                        Build& result) {
+  SurfaceSpec::Binding out;
+  out.role=role;
+  if(!item.contains(key)) return out;
+  const auto& value=item.at(key);
+  if(value.is_string()) {
+    out.field=value.get<std::string>();
+    out.source="legacy mapping";
+    out.unit=role=="feedback"?"deg":"raw";
+    out.value_kind=role=="feedback"?"unverified":"command";
+    if(item.contains(key+"_value_kind") && item[key+"_value_kind"].is_string())
+      out.value_kind=item[key+"_value_kind"].get<std::string>();
+    if(item.contains(key+"_unit") && item[key+"_unit"].is_string())
+      out.unit=item[key+"_unit"].get<std::string>();
+  } else if(value.is_object()) {
+    out.field=value.value("field",std::string{});
+    out.unit=value.value("unit",std::string(role=="feedback"?"deg":"raw"));
+    out.value_kind=value.value("value_kind",
+      std::string(role=="feedback"?"unverified":"command"));
+    out.source=value.value("source",std::string("mapping"));
+    out.raw_field=value.value("raw_field",std::string{});
+    if(value.contains("estimated_from") && value["estimated_from"].is_string())
+      out.estimated_from=value["estimated_from"].get<std::string>();
+    out.instance=value.value("instance",1);
+    if(out.field.empty()) return out;
+    out.values=readMotion(read,out.field,1.,result,role);
+    applyValidityFields(out.values,value,read,role,result);
+    if(!out.values.empty()) return out;
+  }
+  if(!out.field.empty() && out.value_kind=="unverified") {
+    result.warnings.push_back(role+" binding is unverified and will not be drawn as measured: "+
+                              out.field);
+  } else if(!out.field.empty()) {
+    out.values=readMotion(read,out.field,1.,result,role);
+    Json b={{"validity_fields",Json::array()}};
+    if(item.contains(key) && item.at(key).is_object()) b=item.at(key);
+    applyValidityFields(out.values,b,read,role,result);
+  }
+  return out;
 }
 
 AircraftRig loadRig(const Json& cfg,const std::vector<Part>& parts,const Reader& read,
@@ -471,13 +684,32 @@ AircraftRig loadRig(const Json& cfg,const std::vector<Part>& parts,const Reader&
     SurfaceSpec surface;
     surface.id=item.value("id",std::string("surface"));
     surface.role=item.value("role",surface.id);
-    surface.command_field=item.value("command",item.value("field",std::string{}));
-    surface.feedback_field=item.value("feedback",std::string{});
     surface.limit_deg=item.value("limit_deg",30.);
     surface.scale=item.value("scale",1.);
     surface.input_center=item.value("input_center",0.);
-    surface.command=readMotion(read,surface.command_field,1.,result,surface.id+" command");
-    surface.feedback=readMotion(read,surface.feedback_field,1.,result,surface.id+" feedback");
+    surface.command=readSurfaceBinding(item,"command","command",read,result);
+    surface.feedback=readSurfaceBinding(item,"feedback","feedback",read,result);
+    surface.pwm_output=readSurfaceBinding(item,"pwm_output","pwm_output",read,result);
+    for(const auto& raw:item.value("bindings",Json::array())) {
+      require(raw.is_object(),"surface binding must be an object");
+      const auto role=raw.value("role",std::string{});
+      Json wrapper={{role,raw}};
+      auto parsed=readSurfaceBinding(wrapper,role,role,read,result);
+      if(role=="command") surface.command=std::move(parsed);
+      else if(role=="feedback") surface.feedback=std::move(parsed);
+      else if(role=="pwm_output") surface.pwm_output=std::move(parsed);
+    }
+    for(auto* binding:surface.bindings()) {
+      const auto& kind=binding->value_kind;
+      require(kind=="measured" || kind=="command" || kind=="estimated" ||
+              kind=="rc_input" || kind=="pwm_output" || kind=="missing" ||
+              kind=="unverified","Unknown binding value_kind: "+kind);
+      if(binding->role=="feedback" && kind!="measured")
+        result.warnings.push_back(surface.id+" feedback is not measured ("+kind+
+                                  ") and will be shown as missing");
+      if(binding->role=="command" && kind=="measured")
+        result.warnings.push_back(surface.id+" command is marked measured; use a feedback binding");
+    }
     rig.surfaces.push_back(std::move(surface));
   }
   if(actuators.contains("tilt")) {
@@ -502,10 +734,18 @@ AircraftRig loadRig(const Json& cfg,const std::vector<Part>& parts,const Reader&
   if(rig.surfaces.empty()) {
     SurfaceSpec elevator;elevator.id="elevator";elevator.role="elevator";
     for(const auto& part:parts)for(const auto& metric:part.metrics) {
-      if(metric.id=="command")elevator.command_field=metric.field,elevator.command=metric.values;
-      if(metric.id=="feedback")elevator.feedback_field=metric.field,elevator.feedback=metric.values;
+      if(metric.id=="command") {
+        elevator.command.field=metric.field;elevator.command.unit=metric.unit;
+        elevator.command.value_kind=metric.value_kind;elevator.command.source=metric.source;
+        elevator.command.raw_field=metric.raw_field;elevator.command.values=metric.values;
+      }
+      if(metric.id=="feedback") {
+        elevator.feedback.field=metric.field;elevator.feedback.unit=metric.unit;
+        elevator.feedback.value_kind=metric.value_kind;elevator.feedback.source=metric.source;
+        elevator.feedback.raw_field=metric.raw_field;elevator.feedback.values=metric.values;
+      }
     }
-    if(!elevator.command_field.empty() || !elevator.feedback_field.empty())rig.surfaces.push_back(std::move(elevator));
+    if(!elevator.command.field.empty() || !elevator.feedback.field.empty())rig.surfaces.push_back(std::move(elevator));
   }
 
   if(requested=="fixed_wing")rig.kind=AircraftKind::fixed_wing;
@@ -550,18 +790,22 @@ void addCylinder(SceneEntity& e,Pose body,Vec position,Vec size,ColorRGBA color,
   cylinder.size=scaleVec(size,scale);cylinder.color=color;e.cylinders.push_back(std::move(cylinder));
 }
 
-double surfaceAngle(const AircraftRig& rig,const BuildOptions& options,Time t,
-                    std::initializer_list<std::string_view> roles) {
+std::optional<double> surfaceAngle(const AircraftRig& rig,const BuildOptions& options,Time t,
+                                   std::initializer_list<std::string_view> roles) {
+  const bool feedback_mode=options.surface_source=="feedback";
   for(const auto& surface:rig.surfaces) {
     if(std::find(roles.begin(),roles.end(),std::string_view(surface.role))==roles.end())continue;
-    const auto& preferred=options.surface_source=="command"?surface.command:surface.feedback;
-    const auto& fallback=options.surface_source=="command"?surface.feedback:surface.command;
-    auto reading=readingAt(preferred,t,ticks(.35));
-    if(!reading)reading=readingAt(fallback,t,ticks(.35));
+    const auto* binding=&surface.feedback;
+    if(!feedback_mode) {
+      binding=&surface.command;
+      if(!binding->usable(false)) binding=&surface.pwm_output;
+    }
+    if(!binding->usable(feedback_mode)) continue;
+    auto reading=readingAt(binding->values,t,ticks(.35));
     if(reading)return std::clamp((reading->value-surface.input_center)*surface.scale,
                                  -surface.limit_deg,surface.limit_deg);
   }
-  return 0.;
+  return {};
 }
 
 std::optional<double> tiltAngle(const AircraftRig& rig,Time t) {
@@ -584,6 +828,53 @@ double motorFraction(const MotorSpec& motor,Time t) {
   if(std::abs(value)<=2500.)
     return std::clamp((value-motor.input_min)/(motor.input_max-motor.input_min),0.,1.);
   return std::clamp(std::abs(value)/motor.max_rpm,0.,1.);
+}
+
+    //add muliti rotor blades
+     struct ArticulatedMesh {
+  std::string url, kind, actuator;
+  Vec pivot_m, axis;
+};
+
+std::vector<ArticulatedMesh> loadArticulatedMeshes(const Json& cfg) {
+  const auto items = cfg.value("fixed_wing_mesh_parts", Json::array());
+  require(items.is_array(), "fixed_wing_mesh_parts must be an array");
+  std::vector<ArticulatedMesh> parts;
+
+  for (const auto& item : items) {
+    ArticulatedMesh part{
+      item.at("url").get<std::string>(),
+      item.at("kind").get<std::string>(),
+      item.at("actuator").get<std::string>(),
+      point3(item.at("pivot_m"), "pivot_m"),
+      point3(item.at("axis"), "axis")
+    };
+    require(!part.url.empty() && !part.actuator.empty(),
+            "Mesh URL and actuator are required");
+    require(part.kind == "surface" || part.kind == "motor",
+            "Unknown mesh part kind");
+    require(std::isfinite(part.pivot_m.x) && std::isfinite(part.pivot_m.y) &&
+            std::isfinite(part.pivot_m.z), "Invalid joint pivot");
+    (void)axisAngle(part.axis, 0.0);
+    parts.push_back(std::move(part));
+  }
+  return parts;
+}
+
+void addArticulatedMesh(SceneEntity& e, Pose body, const ArticulatedMesh& part,
+                        double angle_rad, double mesh_scale, double model_scale) {
+  const auto rotation = axisAngle(part.axis, angle_rad);
+  const auto pivot = scaleVec(part.pivot_m, model_scale);
+  const auto offset = addVec(pivot, scaleVec(rotate(rotation, pivot), -1.0));
+
+  ModelPrimitive mesh;
+  mesh.pose = localPose(body, offset, rotation);
+  mesh.url = part.url;
+  mesh.media_type = "model/stl";
+  mesh.scale = {mesh_scale, mesh_scale, mesh_scale};
+  mesh.override_color = true;
+  mesh.color = {170, 198, 214, 255};
+  e.models.push_back(std::move(mesh));
 }
 
 void addRotor(SceneEntity& e,Pose body,Vec position,Quat tilt,double spin,double span,bool powered) {
@@ -609,10 +900,10 @@ void addFixedWing(SceneEntity& e,Pose body,double span,const AircraftRig& rig,
   SpherePrimitive canopy;canopy.pose=localPose(body,scaleVec({0.22,0,0.14},span),{0,0,0,1});
   canopy.size=scaleVec({0.34,0.17,0.15},span);canopy.color={54,151,207,255};e.spheres.push_back(canopy);
 
-  const double elevator=surfaceAngle(rig,options,t,{"elevator"});
-  const double aileron_left=surfaceAngle(rig,options,t,{"aileron_left","aileron"});
-  const double aileron_right=surfaceAngle(rig,options,t,{"aileron_right","aileron"});
-  const double rudder=surfaceAngle(rig,options,t,{"rudder"});
+  const double elevator=surfaceAngle(rig,options,t,{"elevator"}).value_or(0.);
+  const double aileron_left=surfaceAngle(rig,options,t,{"aileron_left","aileron"}).value_or(0.);
+  const double aileron_right=surfaceAngle(rig,options,t,{"aileron_right","aileron"}).value_or(0.);
+  const double rudder=surfaceAngle(rig,options,t,{"rudder"}).value_or(0.);
   constexpr double deg=std::numbers::pi/180.;
   addCube(e,body,{-0.60,0.18,0.02},{0.09,0.22,0.025},violet,
           axisAngle({0,1,0},elevator*deg),span);
@@ -711,8 +1002,29 @@ std::vector<Part> loadParts(const Json& cfg,const BuildOptions& options,const Re
         m.name=label.value("name",m.name);m.short_name=label.value("short",m.short_name);
         m.unit=label.value("unit",m.unit);
       }
-      auto source=a.at("source").get<std::string>();
-      m.field=overrides.contains(m.id)?overrides.at(m.id).get<std::string>():prefix+source;
+      m.source=a.value("source",std::string{});
+      m.role=a.value("role",std::string("feedback"));
+      m.value_kind=m.role=="command"?"command":"measured";
+      m.field=prefix+a.value("source",std::string{});
+      if(overrides.contains(m.id)) {
+        const auto& source_mapping=overrides.at(m.id);
+        if(source_mapping.is_string()) {
+          m.field=source_mapping.get<std::string>();
+          m.value_kind="unverified";
+        } else if(source_mapping.is_object()) {
+          m.field=source_mapping.value("field",std::string{});
+          m.source=source_mapping.value("source",m.source);
+          m.unit=source_mapping.value("unit",m.unit);
+          m.instance=source_mapping.value("instance",1);
+          m.value_kind=source_mapping.value("value_kind","unverified");
+          m.raw_field=source_mapping.value("raw_field",std::string{});
+          if(source_mapping.contains("estimated_from") && source_mapping["estimated_from"].is_string())
+            m.estimated_from=source_mapping["estimated_from"].get<std::string>();
+        } else {
+          require(false,"parts.source_fields."+m.id+" must be a string or object");
+        }
+      }
+      if(m.field.empty()) m.value_kind="missing";
       if(!m.field.empty()) {
         try {
           m.values=sorted(read(m.field),m.field);
@@ -721,6 +1033,8 @@ std::vector<Part> loadParts(const Json& cfg,const BuildOptions& options,const Re
             require(std::isfinite(scale) && scale!=0,"Invalid scale for metric "+m.id);
             for(auto& sample:m.values) sample.value*=scale;
           }
+          if(overrides.contains(m.id) && overrides.at(m.id).is_object())
+            applyValidityFields(m.values,overrides.at(m.id),read,m.name,result);
         }catch(const std::exception& e) {
           result.warnings.push_back(m.name+" ("+m.field+"): "+e.what());
         }
@@ -741,9 +1055,12 @@ Build attitudeStand(const Json& cfg,const Reader& read) {
   require(hz>=1 && hz<=100 && span>0 && span<=200,"Check display rate or model size");
   Time gap=ticks(cfg.value("max_gap_s",1.)),step=ticks(1./hz);
   std::optional<Time> last,drawn;
-  Layer model{"aircraft_attitude","kSceneEntities",{}};
+  Layer model{"aircraft","kSceneEntities",{}},labels{"labels","kSceneEntities",{}},
+    state{"status","kSceneEntities",{}};
   Build out;
-  auto clear=[&](Time when){model.entries.push_back(clearAt(when));last.reset();drawn.reset();};
+  auto clear=[&](Time when){model.entries.push_back(clearAt(when));
+    labels.entries.push_back(clearAt(when));state.entries.push_back(clearAt(when));
+    last.reset();drawn.reset();};
   for(size_t i=0;i<raw.size();++i) {
     const auto& r=raw[i];
     if(last && elapsed(*last,r.t)>gap) clear(*last+gap);
@@ -756,40 +1073,26 @@ Build attitudeStand(const Json& cfg,const Reader& read) {
     e.triangles.push_back(aircraft({{0,0,0},asQuat(r)},span));
     e.lines.push_back(label({0,0,span},"Attitude only",blue));
     model.entries.push_back(pack(r.t,std::move(e)));++out.attitudes;
+    labels.entries.push_back(pack(r.t,entity("metric-labels",r.t)));
+    state.entries.push_back(pack(r.t,entity("flight-status",r.t)));
   }
   require(out.attitudes>0,"No valid attitude samples");
-  out.layers.push_back(std::move(model));return out;
+  out.layers.push_back(std::move(model));
+  out.layers.push_back(std::move(labels));
+  out.layers.push_back(std::move(state));
+  return out;
 }
 
 }
 Build prepare(const Json& input,const std::filesystem::path& base,const Reader& read,const BuildOptions& options) {
   Json cfg=input;
   if(!cfg.contains("position") || cfg.value("mode",std::string{})=="attitude_only") return attitudeStand(cfg,read);
-  // Global position logs usually do not carry a surveyed local origin. Use the
-  // first synchronized latitude/longitude/altitude sample as the replay local
-  // frame so a field-only automatic mapping is immediately runnable.
+  Build result;
   const auto position_frame=cfg.at("position").value("frame",std::string{});
-  if((position_frame=="geo_msl" || position_frame=="geo_ellipsoid") &&
-     (!cfg.contains("origin") || !cfg["origin"].is_object() ||
-      !cfg["origin"].contains("lat_deg") || !cfg["origin"]["lat_deg"].is_number())) {
-    const auto names=cfg.at("position").at("fields").get<std::vector<std::string>>();
-    require(names.size()==3,"Global position requires latitude, longitude and altitude fields");
-    auto lat=sorted(read(names[0]),names[0]),lon=sorted(read(names[1]),names[1]),
-         alt=sorted(read(names[2]),names[2]);
-    std::optional<std::array<double,3>> first;
-    for(const auto& sample:lat) {
-      auto l=std::lower_bound(lon.begin(),lon.end(),sample.t,[](const Sample& x,Time t){return x.t<t;});
-      auto a=std::lower_bound(alt.begin(),alt.end(),sample.t,[](const Sample& x,Time t){return x.t<t;});
-      if(l!=lon.end() && a!=alt.end() && l->t==sample.t && a->t==sample.t &&
-         std::isfinite(sample.value) && std::isfinite(l->value) && std::isfinite(a->value)) {
-        first={sample.value,l->value,a->value};break;
-      }
-    }
-    require(first.has_value(),"No synchronized global position sample for automatic origin");
-    cfg["origin"]={{"lat_deg",(*first)[0]},{"lon_deg",(*first)[1]},{"height_m",(*first)[2]},
-                   {"datum",position_frame=="geo_ellipsoid"?"ellipsoid":"msl"},
-                   {"vertical_datum","automatic: first valid global position sample"}};
-  }
+  const bool origin_ready=resolveOrigin(cfg,read,result);
+  const bool geographic_position=position_frame=="geo_msl" || position_frame=="geo_ellipsoid";
+  if(geographic_position && !origin_ready)
+    require(false,"Geographic position requires a verified same-flight numeric origin or synchronized reference fields");
   const auto pos=positions(cfg.at("position"),cfg,read);
   auto first=std::find_if(pos.begin(),pos.end(),[](const Row& r){return r.valid;});
   require(first!=pos.end(),"No valid synchronized position samples");
@@ -803,10 +1106,61 @@ Build prepare(const Json& input,const std::filesystem::path& base,const Reader& 
   auto step=ticks(1./hz);
   Rows att,target;
   if(cfg.contains("attitude")) att=attitudes(cfg.at("attitude"),read);
-  if(cfg.contains("target")) target=positions(cfg.at("target"),cfg,read);
-  Build result;
+  bool mission_ready=true,map_ready=true,terrain_ready=true;
+  const auto needs_origin=[&](const Json& group) {
+    const auto frame=group.value("frame",std::string{});
+    return frame=="geo_msl" || frame=="geo_ellipsoid";
+  };
+  if(cfg.contains("target")) {
+    if(needs_origin(cfg.at("target")) && !origin_ready) {
+      result.warnings.push_back("current target omitted: geographic target and local track have no verified common origin");
+    } else {
+      try {
+        target=positions(cfg.at("target"),cfg,read);
+      } catch(const std::exception& e) {
+        result.warnings.push_back("current target omitted: "+std::string(e.what()));
+      }
+    }
+  }
+  if(cfg.contains("mission")) {
+    mission_ready=!needs_origin(cfg.at("mission")) || origin_ready;
+    if(!mission_ready)
+      result.warnings.push_back("mission plan omitted: its geographic coordinates have no verified common origin");
+  }
+  if(cfg.contains("map")) {
+    map_ready=!needs_origin(cfg.at("map")) || origin_ready;
+    if(!map_ready)
+      result.warnings.push_back("local map omitted: its geographic coordinates have no verified common origin");
+  }
+  if(cfg.contains("terrain")) {
+    terrain_ready=origin_ready;
+    if(!terrain_ready)
+      result.warnings.push_back("terrain omitted: the grid cannot be registered without a verified same-flight origin");
+  }
   auto parts=loadParts(cfg,options,read,result);
   auto rig=loadRig(cfg,parts,read,options,result);
+  const auto fixed_wing_mesh_url =
+    cfg.value("fixed_wing_mesh_url", std::string{});
+
+  const bool use_fixed_wing_mesh =
+      rig.kind == AircraftKind::fixed_wing && !fixed_wing_mesh_url.empty();
+
+  // Without a profile mesh the fixed wing is drawn by the packaged URDF the
+  // plugin hands to the host. Drawing the procedural body here as well would
+  // put two aircraft on top of each other whenever parts are visible.
+  const bool use_packaged_urdf =
+      rig.kind == AircraftKind::fixed_wing && !use_fixed_wing_mesh;
+
+  const double mesh_scale =
+      cfg.value("fixed_wing_mesh_scale", 1.0) * options.model_scale;
+
+  if (use_fixed_wing_mesh) {
+    require(std::isfinite(mesh_scale) && mesh_scale > 0.0,
+            "Invalid fixed-wing mesh scale");
+  }
+
+  result.aircraft_kind=rig.kind==AircraftKind::fixed_wing?"fixed_wing":
+    rig.kind==AircraftKind::multirotor?"multirotor":"vtol";
   std::vector<State> states;
   Time end=pos.back().t;
   if(!att.empty()) end=std::max(end,att.back().t);
@@ -814,20 +1168,21 @@ Build prepare(const Json& input,const std::filesystem::path& base,const Reader& 
   for(const auto& s:cfg.value("state",Json::array())) {
     std::string name=s.at("field");auto col=sorted(read(name),name);
     if(!col.empty())end=std::max(end,col.back().t);
-    states.push_back({s.at("label"),s.value("unit",std::string{}),ticks(s.value("max_age_s",1.)),std::move(col)});
+    states.push_back({s.at("label"),s.value("unit",std::string{}),name,
+                      ticks(s.value("max_age_s",1.)),std::move(col)});
   }
   for(const auto& part:parts)
     for(const auto& metric:part.metrics)
       if(!metric.values.empty()) end=std::max(end,metric.values.back().t);
   for(const auto& motor:rig.motors)if(!motor.values.empty())end=std::max(end,motor.values.back().t);
   for(const auto& surface:rig.surfaces) {
-    if(!surface.command.empty())end=std::max(end,surface.command.back().t);
-    if(!surface.feedback.empty())end=std::max(end,surface.feedback.back().t);
+    for(const auto* binding:surface.bindings())
+      if(!binding->values.empty()) end=std::max(end,binding->values.back().t);
   }
   if(rig.tilt && !rig.tilt->values.empty())end=std::max(end,rig.tilt->values.back().t);
-  const auto variant=displayVariant(options);
-  Layer model{"aircraft_"+variant,"kSceneEntities",{}},labels{"labels_"+variant,"kSceneEntities",{}},
-    state{"status_"+variant,"kSceneEntities",{}},pose{"poses","kPosesInFrame",{}},frames{"frames","kFrameTransforms",{}};
+  appendMappingDetails(result,cfg,pos,att,target,states,parts,rig);
+  Layer model{"aircraft","kSceneEntities",{}},labels{"labels","kSceneEntities",{}},
+    state{"status","kSceneEntities",{}},pose{"poses","kPosesInFrame",{}},frames{"frames","kFrameTransforms",{}};
   auto track=entity("actual-full",start);auto trail=line(blue);
   std::optional<Time> previous,displayed;
   auto clear=[&](Time t) {
@@ -850,6 +1205,7 @@ Build prepare(const Json& input,const std::filesystem::path& base,const Reader& 
     auto e=entity("aircraft",r.t);e.lifetime_ns=std::max(gap,step);
     auto info=entity("metric-labels",r.t);info.lifetime_ns=std::max(gap,step);
     auto status=entity("flight-status",r.t);status.lifetime_ns=std::max(gap,step);
+    std::string semantic_text;
     PosesInFrame pf{r.t,world,{}};
     Pose body{v,q.value_or(Quat{0,0,0,1})};
     if(q) {pf.poses.push_back(body);++result.attitudes;}
@@ -857,8 +1213,30 @@ Build prepare(const Json& input,const std::filesystem::path& base,const Reader& 
       motor.angle=std::fmod(motor.angle+motor.direction*motorFraction(motor,r.t)*motor.max_rpm*
         (2.*std::numbers::pi/60.)*(double(dt)*1e-9),2.*std::numbers::pi);
     const double model_span=span*options.model_scale;
-    if(options.show_parts)drawAircraft(e,body,model_span,rig,options,r.t);
+    //if(options.show_parts)drawAircraft(e,body,model_span,rig,options,r.t);
+    if (options.show_parts) {
+      if (!use_fixed_wing_mesh && !use_packaged_urdf) {
+        drawAircraft(e, body, model_span, rig, options, r.t);
+      } else if (q) {
+        PJ::sdk::ModelPrimitive mesh;
+        mesh.pose = body;
+        mesh.url = fixed_wing_mesh_url;
+        mesh.media_type = "model/stl";
+        mesh.scale = {mesh_scale, mesh_scale, mesh_scale};
+        mesh.override_color = true;
+        mesh.color = {190, 210, 225, 255};
+        e.models.push_back(std::move(mesh));
+      }
+    }
     if(!q && options.show_parts)e.spheres.push_back(marker(v,model_span*.35,blue));
+    if(!q) {
+      const Vec anchor=options.status_plane=="ground"
+        ? Vec{v.x,v.y,v.z+model_span*.55}
+        : screenOffset(v,-.42*model_span,.70*model_span);
+      info.lines.push_back(label(anchor,"ATTITUDE UNKNOWN",amber,.075,
+        options.status_plane=="ground"?LabelPlane::ground:LabelPlane::camera));
+      semantic_text="ATTITUDE UNKNOWN";
+    }
     for(const auto& part:parts) {
       std::optional<Vec> callout_anchor;
       std::vector<std::string> callout_lines;
@@ -879,6 +1257,8 @@ Build prepare(const Json& input,const std::filesystem::path& base,const Reader& 
           if(!text.empty()) text.push_back(static_cast<char>(10));
           text+=line;
         }
+        if(!semantic_text.empty()) semantic_text.push_back(static_cast<char>(10));
+        semantic_text+=text;
         const Vec target=screenOffset(*callout_anchor,dx,dy);
         const double width=labelWidth(text,kLabelHeight)*.5;
         const Vec edge=screenOffset(target,dx>=0?-width:width,0);
@@ -887,15 +1267,25 @@ Build prepare(const Json& input,const std::filesystem::path& base,const Reader& 
         info.lines.push_back(label(target,std::move(text),color));
       }
     }
+    if(!semantic_text.empty())
+      info.metadata.push_back({"replay_text",std::move(semantic_text)});
     model.entries.push_back(pack(r.t,std::move(e)));
-    if(!info.lines.empty())labels.entries.push_back(pack(r.t,std::move(info)));
-    pose.entries.push_back({r.t,PJ::serializePosesInFrame(pf)});
-    FrameTransforms transforms;
-    transforms.transforms.push_back({r.t,world,"aircraft_body",body.position,body.orientation});
-    frames.entries.push_back({r.t,PJ::serializeFrameTransforms(transforms)});
+    labels.entries.push_back(pack(r.t,std::move(info)));
+    if(q) {
+      pose.entries.push_back({r.t,PJ::serializePosesInFrame(pf)});
+      FrameTransforms transforms;
+      transforms.transforms.push_back({r.t,world,"aircraft_body",body.position,body.orientation});
+      transforms.transforms.push_back({r.t,"aircraft_body","base_link",{0,0,0},{0,0,0,1}});
+      const auto elevator_angle=surfaceAngle(rig,options,r.t,{"elevator"});
+      if(elevator_angle)
+        transforms.transforms.push_back({r.t,"base_link","elevator",{-.482,0,.032},
+          axisAngle({0,1,0},*elevator_angle*std::numbers::pi/180.)});
+      frames.entries.push_back({r.t,PJ::serializeFrameTransforms(transforms)});
+    }
     addPoint(trail,v);
     if(options.show_state) {
       std::ostringstream text;text<<std::fixed<<std::setprecision(1)<<"U "<<v.z<<" m";
+      if(!q) text.put(static_cast<char>(10)),text<<"ATTITUDE UNKNOWN";
       for(auto& s:states){
         auto b=std::upper_bound(s.values.begin(),s.values.end(),r.t,[](Time t,const Sample& x){return t<x.t;});
         if(b!=s.values.begin()){--b;if(std::isfinite(b->value) && elapsed(b->t,r.t)<=s.age) {
@@ -910,13 +1300,14 @@ Build prepare(const Json& input,const std::filesystem::path& base,const Reader& 
       };
       if(options.status_plane=="camera" || options.status_plane=="both")add_status(LabelPlane::camera);
       if(options.status_plane=="ground" || options.status_plane=="both")add_status(LabelPlane::ground);
-      state.entries.push_back(pack(r.t,std::move(status)));
+      status.metadata.push_back({"replay_text",text.str()});
     }
+    state.entries.push_back(pack(r.t,std::move(status)));
   }
   if(previous && elapsed(*previous,end)>=gap) clear(*previous+gap);else endLine(track,trail,blue);
   result.layers.push_back(std::move(model));
-  if(!labels.entries.empty())result.layers.push_back(std::move(labels));
-  if(options.show_state && !state.entries.empty())result.layers.push_back(std::move(state));
+  result.layers.push_back(std::move(labels));
+  result.layers.push_back(std::move(state));
   if(result.attitudes) result.layers.push_back(std::move(pose));
   if(!frames.entries.empty())result.layers.push_back(std::move(frames));
   result.layers.push_back({"actual_track","kSceneEntities",{pack(start,std::move(track))}});
@@ -939,7 +1330,7 @@ Build prepare(const Json& input,const std::filesystem::path& base,const Reader& 
     if(!points.entries.empty()) result.layers.push_back(std::move(points));
     if(!expected.lines.empty()) result.layers.push_back({"target_track","kSceneEntities",{pack(target.front().t,std::move(expected))}});
   }
-  if(cfg.contains("mission")){
+  if(mission_ready && cfg.contains("mission")){
     const auto& plan=cfg.at("mission");auto e=entity("mission-plan",start);auto path=line(violet);
     for(auto& wp:plan.at("points")){
       auto v=sitePoint(wp.at("xyz"),plan.at("frame"),cfg);addPoint(path,v);
@@ -947,12 +1338,12 @@ Build prepare(const Json& input,const std::filesystem::path& base,const Reader& 
     }
     endLine(e,path,violet);if(!e.spheres.empty()) result.layers.push_back({"mission","kSceneEntities",{pack(start,std::move(e))}});
   }
-  if(cfg.contains("map")){
+  if(map_ready && cfg.contains("map")){
     const auto& map=cfg.at("map");auto e=entity("site-vectors",start);
     for(auto& feature:map.at("lines")) {auto path=line(green);for(auto& p:feature.at("points")) addPoint(path,sitePoint(p,map.at("frame"),cfg));endLine(e,path,green);}
     if(!e.lines.empty()) result.layers.push_back({"local_map","kSceneEntities",{pack(start,std::move(e))}});
   }
-  if(cfg.contains("terrain")) result.layers.push_back(ground(cfg,base,start));
+  if(terrain_ready && cfg.contains("terrain")) result.layers.push_back(ground(cfg,base,start));
   return result;
 }
 } // namespace flight

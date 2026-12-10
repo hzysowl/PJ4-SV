@@ -338,6 +338,14 @@ ResolvedMesh UrdfPackageResolver::resolveUri(
     return out;
   }
 
+  // A bare relative name is first offered to the in-memory asset map: a packaged
+  // model ships meshes/motor.stl beside its URDF, with no directory to anchor to.
+  if (std::string embedded = stepEmbeddedAsset(uri); !embedded.empty()) {
+    out.resolved = true;
+    out.path = embedded;
+    return out;
+  }
+
   // Bare relative path (the GUARD): never enters the package chain; resolved against urdf_dir.
   if (urdf_dir.empty()) {
     out.issue = MeshResolveIssue::kNoAnchor;

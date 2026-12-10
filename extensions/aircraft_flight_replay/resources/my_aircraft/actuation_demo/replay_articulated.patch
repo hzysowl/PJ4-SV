@@ -1,0 +1,78 @@
+--- a/extensions/aircraft_flight_replay/src/replay.cpp
++++ b/extensions/aircraft_flight_replay/src/replay.cpp
+@@ -586,6 +586,49 @@
+   return std::clamp(std::abs(value)/motor.max_rpm,0.,1.);
+ }
+ 
++
++struct ArticulatedMesh {
++  std::string url, kind, actuator;
++  Vec pivot_m, axis;
++};
++
++std::vector<ArticulatedMesh> loadArticulatedMeshes(const Json& cfg) {
++  std::vector<ArticulatedMesh> parts;
++  const auto items=cfg.value("fixed_wing_mesh_parts",Json::array());
++  require(items.is_array(),"fixed_wing_mesh_parts must be an array");
++  for(const auto& item:items) {
++    ArticulatedMesh part{
++      item.at("url").get<std::string>(),
++      item.at("kind").get<std::string>(),
++      item.at("actuator").get<std::string>(),
++      point3(item.at("pivot_m"),"pivot_m"),
++      point3(item.at("axis"),"axis")
++    };
++    require(!part.url.empty() && !part.actuator.empty(),"Mesh URL and actuator are required");
++    require(part.kind=="surface" || part.kind=="motor","Unknown mesh part kind");
++    require(std::isfinite(part.pivot_m.x) && std::isfinite(part.pivot_m.y) &&
++            std::isfinite(part.pivot_m.z),"Invalid joint pivot");
++    (void)axisAngle(part.axis,0.);
++    parts.push_back(std::move(part));
++  }
++  return parts;
++}
++
++void addArticulatedMesh(SceneEntity& e,Pose body,const ArticulatedMesh& part,
++                        double angle_rad,double mesh_scale,double model_scale) {
++  const auto rotation=axisAngle(part.axis,angle_rad);
++  const auto pivot=scaleVec(part.pivot_m,model_scale);
++  const auto offset=addVec(pivot,scaleVec(rotate(rotation,pivot),-1.));
++  ModelPrimitive mesh;
++  mesh.pose=localPose(body,offset,rotation);
++  mesh.url=part.url;
++  mesh.media_type="model/stl";
++  mesh.scale={mesh_scale,mesh_scale,mesh_scale};
++  mesh.override_color=true;
++  mesh.color={170,198,214,255};
++  e.models.push_back(std::move(mesh));
++}
++
+ void addRotor(SceneEntity& e,Pose body,Vec position,Quat tilt,double spin,double span,bool powered) {
+   const Quat rotor_orientation=multiply(body.orientation,multiply(tilt,axisAngle({0,0,1},spin)));
+   const Vec offset=rotate(body.orientation,rotate(tilt,position));
+@@ -818,6 +861,7 @@
+     require(std::isfinite(mesh_scale) && mesh_scale > 0.0,
+             "Invalid fixed-wing mesh scale");
+   }
++  const auto articulated=use_fixed_wing_mesh?loadArticulatedMeshes(cfg):std::vector<ArticulatedMesh>{};
+   std::vector<State> states;
+   Time end=pos.back().t;
+   if(!att.empty()) end=std::max(end,att.back().t);
+@@ -880,6 +924,17 @@
+         mesh.override_color = true;
+         mesh.color = {190, 210, 225, 255};
+         e.models.push_back(std::move(mesh));
++        for(const auto& part:articulated) {
++          double angle_rad=0.;
++          if(part.kind=="surface") {
++            angle_rad=surfaceAngle(rig,options,r.t,{part.actuator})*std::numbers::pi/180.;
++          } else {
++            const auto motor=std::find_if(rig.motors.begin(),rig.motors.end(),
++              [&](const MotorSpec& m){return m.id==part.actuator;});
++            if(motor!=rig.motors.end()) angle_rad=motor->angle;
++          }
++          addArticulatedMesh(e,body,part,angle_rad,mesh_scale,options.model_scale);
++        }
+       }
+     }
+     if(!q && options.show_parts)e.spheres.push_back(marker(v,model_span*.35,blue));

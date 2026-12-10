@@ -1,0 +1,72 @@
+{
+  "namespace": "flight_replay_combined",
+  "display_hz": 10,
+  "max_gap_s": 0.6,
+  "wingspan_m": 2,
+  "position": {
+    "frame": "enu",
+    "fields": [
+      "combined_flight/east_m",
+      "combined_flight/north_m",
+      "combined_flight/up_m"
+    ]
+  },
+  "attitude": {
+    "frame": "frd_ned_rpy_deg",
+    "fields": [
+      "combined_flight/roll_deg",
+      "combined_flight/pitch_deg",
+      "combined_flight/yaw_deg"
+    ]
+  },
+  "state": [
+    {
+      "label": "GS",
+      "field": "combined_flight/groundspeed_mps",
+      "unit": "m/s"
+    },
+    {
+      "label": "Mode",
+      "field": "combined_flight/mode_id",
+      "unit": ""
+    }
+  ],
+  "parts": {
+    "model": "embedded_aircraft_parts",
+    "field_prefix": "combined_flight/"
+  },
+  "target": {
+    "kind": "active_waypoint",
+    "frame": "enu",
+    "fields": [
+      "combined_flight/target_e",
+      "combined_flight/target_n",
+      "combined_flight/target_u"
+    ],
+    "max_age_s": 1
+  },
+  "mission": {
+    "frame": "enu",
+    "points": [
+      {"id": "WP1", "xyz": [0, 0, 5]},
+      {"id": "WP2", "xyz": [0, 20, 15]},
+      {"id": "WP3", "xyz": [20, 20, 15]}
+    ]
+  },
+  "map": {
+    "frame": "enu",
+    "lines": [
+      {
+        "name": "Boundary",
+        "points": [[-5, -5, 0], [25, -5, 0], [25, 25, 0], [-5, 25, 0], [-5, -5, 0]]
+      },
+      {
+        "name": "Runway",
+        "points": [[-4, 0, 0], [18, 0, 0]]
+      }
+    ]
+  },
+  "terrain": {
+    "file": "demo_grid.json"
+  }
+}

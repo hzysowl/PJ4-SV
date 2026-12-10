@@ -80,6 +80,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <nlohmann/json.hpp>
 #include <pj_base/types.hpp>
 #include <pj_plugins/host/widget_event_builder.hpp>
 #include <pj_plugins/host_qt/chart_preview_widget.hpp>
@@ -1481,7 +1482,42 @@ QLayout* ensureFlushFrameLayout(QFrame* frame) {
     const int none = theme::space(theme::Space::None);
     layout->setContentsMargins(none, none, none, none);
   }
+  frame->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   return layout;
+}
+
+/// Converts a plugin view-state object into the QVariant shape the host-side appliers read.
+QVariant jsonToVariant(const nlohmann::json& value) {
+  if (value.is_object()) {
+    QVariantMap map;
+    for (auto it = value.begin(); it != value.end(); ++it) {
+      map.insert(QString::fromStdString(it.key()), jsonToVariant(it.value()));
+    }
+    return map;
+  }
+  if (value.is_array()) {
+    QVariantList list;
+    for (const auto& item : value) {
+      list.append(jsonToVariant(item));
+    }
+    return list;
+  }
+  if (value.is_string()) {
+    return QString::fromStdString(value.get<std::string>());
+  }
+  if (value.is_boolean()) {
+    return value.get<bool>();
+  }
+  if (value.is_number_integer()) {
+    return QVariant::fromValue(value.get<qlonglong>());
+  }
+  if (value.is_number_unsigned()) {
+    return QVariant::fromValue(value.get<qulonglong>());
+  }
+  if (value.is_number_float()) {
+    return value.get<double>();
+  }
+  return {};
 }
 
 /// Detaches what the view holds and deletes it.
@@ -1536,8 +1572,21 @@ void applyEmbeddedView(
       desired << key;
     }
   }
+  // A plugin may publish view-only state beside its scene request. Read it from the
+  // current raw widget document; a missing or invalid state leaves the last good one.
+  const auto& raw = view.raw();
+  const auto entry = raw.find(std::string(name));
+  if (entry != raw.end() && entry->is_object()) {
+    const auto state = entry->find("view_state");
+    if (state != entry->end() && state->is_object()) {
+      frame->setProperty(PJ::EmbeddedViewHost::kViewStateProperty, jsonToVariant(*state));
+    }
+  }
   const bool same_kind = frame->property(kSceneKindProp).toString() == kind;
   const SceneTopicKeys previous = sceneKeys(frame, kSceneDesiredProp);
+  if (embedded != nullptr && host.apply_state) {
+    host.apply_state(embedded, frame->property(PJ::EmbeddedViewHost::kViewStateProperty));
+  }
   if (same_kind &&
       QSet<SceneTopicKey>(desired.begin(), desired.end()) == QSet<SceneTopicKey>(previous.begin(), previous.end())) {
     return;
@@ -1557,8 +1606,12 @@ void applyEmbeddedView(
     }
     embedded->setObjectName(QLatin1String(kEmbeddedViewName));
     ensureFlushFrameLayout(frame)->addWidget(embedded);
+    embedded->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     if (host.configure) {
       host.configure(embedded);
+    }
+    if (host.apply_state) {
+      host.apply_state(embedded, frame->property(PJ::EmbeddedViewHost::kViewStateProperty));
     }
   }
 

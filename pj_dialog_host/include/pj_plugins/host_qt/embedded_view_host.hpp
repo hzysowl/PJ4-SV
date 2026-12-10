@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QString>
+#include <QVariant>
 #include <QWidget>
 #include <functional>
 #include <pj_plugins/sdk/widget_data.hpp>
@@ -15,6 +16,10 @@ namespace PJ {
 /// builds. The three lifecycle callbacks must be set (`operator bool`); every call is on the main thread, while
 /// widget data is being applied.
 struct EmbeddedViewHost {
+  /// View-only state carried by the QFrame that embeds the scene. The property survives widget-data updates;
+  /// embedders that do not recognize it may ignore it.
+  static constexpr const char* kViewStateProperty = "_pj_embedded_view_state";
+  using ViewState = std::function<void(QWidget* view, const QVariant& state)>;
   /// Builds a view of `kind` ("3d" / "2d") as a child of `parent` (the frame, which owns it). Null: this host
   /// cannot show that kind.
   std::function<QWidget*(const QString& kind, QWidget* parent)> create = {};
@@ -26,6 +31,8 @@ struct EmbeddedViewHost {
   /// Optional one-time setup after create() and before the first attach. The flight replay host uses it to select
   /// the aircraft-centred camera without making every embedded-view user depend on scene-specific configuration.
   std::function<void(QWidget* view)> configure = {};
+  /// Optional: applies a changed state property without recreating the view or its bound topics.
+  ViewState apply_state = {};
 
   explicit operator bool() const {
     return static_cast<bool>(create) && static_cast<bool>(attach) && static_cast<bool>(detach);

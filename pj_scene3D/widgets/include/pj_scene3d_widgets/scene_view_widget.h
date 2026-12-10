@@ -104,7 +104,9 @@ class SceneViewWidget : public QRhiWidget {
     return follow_frame_;
   }
   [[nodiscard]] uint64_t followRenderKey(PJ::Timepoint time) const;
-  void recenterOnFollowFrame();
+  // Centers the orbit pivot on the followed frame. A positive radius also
+  // establishes a close inspection distance; zero preserves the user's zoom.
+  void recenterOnFollowFrame(float preferred_radius = 0.0F);
   // The next follow seed puts the focal at `offset` (fixed-frame axes) from the followed frame's origin, instead of
   // leaving it where it is. A changed follow frame drops it.
   void setFollowAnchor(const glm::dvec3& offset);
@@ -402,6 +404,7 @@ class SceneViewWidget : public QRhiWidget {
   void forEachFamily(Visitor&& visitor) const;
   void applyFollow();
   void reseedFollow();
+  void scheduleFollowRetry();
   [[nodiscard]] std::string effectiveFixedFrame() const;
   void buildTfTriads(const glm::dvec3& render_origin, const std::string& fixed_frame);
   bool ensureShadowResources(QRhi* owner);
@@ -444,6 +447,26 @@ class SceneViewWidget : public QRhiWidget {
   glm::dvec3 follow_previous_origin_{0.0};
   bool follow_seeded_ = false;
   std::optional<glm::dvec3> follow_anchor_;
+  // Set by an explicit recenter. A centered follow keeps the orbit pivot on
+  // the followed pose for every tick, including pauses and backward seeks;
+  // delta-only tracking would preserve an offset left by the previous view.
+  bool follow_pivot_locked_ = false;
+  // Set when a frame that had been following lost its anchor because the
+  // followed pose did not resolve at the cursor (a TF gap or a buffer swap).
+  // The camera keeps the last good focal, so the next resolved pose recenters
+  // instead of taking a silent baseline and leaving the aircraft off-centre.
+  bool follow_anchor_lost_ = false;
+  // One pending retry of applyFollow() after the followed pose failed to
+  // resolve, so a deferred recenter or a recovered anchor lands while the
+  // playhead is paused (no further tracker tick arrives).
+  bool follow_retry_pending_ = false;
+  // Attempts left in the current retry chain; reset by a new tracker time or
+  // an explicit recenter, so a cursor parked in a real pose gap stops trying.
+  int follow_retry_left_ = 0;
+  // Deferred until the follow frame resolves. This matters on a freshly bound
+  // replay: the plugin can ask for a close orbit before the host has ingested
+  // the FrameTransforms entry for the cursor.
+  std::optional<float> pending_follow_recenter_;
 
   std::unique_ptr<ICamera> camera_{std::make_unique<OrbitCamera>()};
   CameraModel camera_model_ = CameraModel::kOrbit;
