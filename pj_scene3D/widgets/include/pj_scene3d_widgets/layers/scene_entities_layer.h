@@ -141,6 +141,9 @@ class SceneEntitiesLayer : public Scene3DLayer, public ModelRenderable {
   [[nodiscard]] const std::vector<ModelDrawCall>& modelDrawCalls() const override {
     return model_draw_calls_;
   }
+  // Presentation-only multiplier around each model pose. It never changes the
+  // decoded replay samples, so resizing an aircraft cannot force a new dataset.
+  void setModelScale(double scale);
   [[nodiscard]] const std::unordered_map<std::string, std::shared_ptr<const MeshData>>& modelMeshes() const override {
     return model_meshes_;
   }
@@ -298,6 +301,7 @@ class SceneEntitiesLayer : public Scene3DLayer, public ModelRenderable {
   MarkerDisplayOverrides overrides_{.opacity = 0.6F, .override_color = glm::vec4(1.0F, 0.0F, 0.0F, 1.0F)};
 
   SceneEntitiesModelState model_state_;
+  double model_scale_ = 1.0;
   std::optional<PJ::Timepoint> state_built_at_;
   // High-water ObjectStore arrival UID folded into model_state_ at state_built_at_ (invalid = nothing folded; for a
   // snapshot stream, the shown entry's). The same-playhead early return compares it to the live high-water: a grown

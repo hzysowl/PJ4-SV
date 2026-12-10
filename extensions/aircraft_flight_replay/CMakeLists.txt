@@ -40,6 +40,7 @@ pj_configure_plugin(aircraft_flight_replay FAMILIES toolbox dialog
 include(GNUInstallDirs)
 set(FLIGHT_PROBE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/resources/aircraft_parts/aircraft.urdf)
 install(DIRECTORY resources/aircraft_parts DESTINATION ${CMAKE_INSTALL_LIBDIR}/aircraft_flight_replay)
+install(DIRECTORY resources/models DESTINATION ${CMAKE_INSTALL_LIBDIR}/aircraft_flight_replay)
 install(TARGETS aircraft_flight_replay LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" RUNTIME DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 option(FLIGHT_REPLAY_BUILD_TESTS "Build the flight replay fixture runner" OFF)
 if(FLIGHT_REPLAY_BUILD_TESTS)

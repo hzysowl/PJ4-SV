@@ -1048,7 +1048,9 @@ void SceneEntitiesLayer::refreshModelDrawCalls() {
       const PJ::sdk::ModelPrimitive& primitive = entity.models[index];
       const auto pose = poseMatrix(primitive.pose);
       const glm::dvec3 scale{primitive.scale.x, primitive.scale.y, primitive.scale.z};
-      const glm::dmat4 model = pose.has_value() ? *pose * glm::scale(glm::dmat4(1.0), scale) : glm::dmat4(1.0);
+      const glm::dmat4 model = pose.has_value()
+                                   ? *pose * glm::scale(glm::dmat4(1.0), scale * model_scale_)
+                                   : glm::dmat4(1.0);
       if (!pose.has_value() || !finite(model)) {
         ++invalid;
         continue;
@@ -1073,6 +1075,16 @@ void SceneEntitiesLayer::refreshModelDrawCalls() {
     model_draw_warning_.clear();
   }
   ++model_revision_;
+}
+
+void SceneEntitiesLayer::setModelScale(double scale) {
+  const double clamped = std::clamp(scale, 0.01, 100.0);
+  if (model_scale_ == clamped) {
+    return;
+  }
+  model_scale_ = clamped;
+  refreshModelDrawCalls();
+  emit repaintRequested();
 }
 
 QWidget* SceneEntitiesLayer::createConfigWidget(QWidget* parent) {

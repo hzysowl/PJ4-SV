@@ -256,6 +256,56 @@ void checkMixedCoordinatesWithoutOrigin(const std::filesystem::path& examples,co
                   "Unregistered geographic layer warnings are incomplete");
 }
 
+void checkExternalModelKeepsDisplayScaleOutOfReplayData(const std::filesystem::path& examples,const Csv& csv) {
+  const auto cfg=flight::loadJson(examples/"combined_flight_profile.json");
+  flight::BuildOptions one;
+  one.model_scale=1.0;
+  flight::BuildOptions four;
+  four.model_scale=4.0;
+  const auto build_one=flight::prepare(cfg,examples,csvReader(csv),one);
+  const auto build_four=flight::prepare(cfg,examples,csvReader(csv),four);
+  const auto& aircraft=layerStartingWith(build_one,"aircraft");
+  const auto decoded=PJ::deserializeSceneEntities(aircraft.entries.front().bytes.data(),
+                                                   aircraft.entries.front().bytes.size());
+  flight::require(bool(decoded),"Cannot decode external-model aircraft layer");
+  for(const auto& entity:decoded.value().entities) {
+    flight::require(entity.models.empty() && entity.cubes.empty() && entity.cylinders.empty() &&
+                    entity.spheres.empty(),
+                    "Packaged URDF must be the only aircraft body; replay data still draws geometry");
+  }
+  const auto& at_one=entryAt(layerStartingWith(build_one,"aircraft"),0.0);
+  const auto& at_four=entryAt(layerStartingWith(build_four,"aircraft"),0.0);
+  flight::require(at_one.bytes==at_four.bytes,
+                  "Display scale changed replay data and would force a new result namespace");
+}
+
+void checkMappedGlbIsPartOfAircraftLayer(const std::filesystem::path& examples,const Csv& csv) {
+  Json cfg=flight::loadJson(examples/"combined_flight_profile.json");
+  cfg["external_model_url"]="file:///D:/models/HD05.glb";
+  cfg["external_model_scale"]=8.0;
+  flight::BuildOptions one;
+  one.model_scale=1.0;
+  flight::BuildOptions four;
+  four.model_scale=4.0;
+  const auto build_one=flight::prepare(cfg,examples,csvReader(csv),one);
+  const auto build_four=flight::prepare(cfg,examples,csvReader(csv),four);
+  const auto& aircraft=layerStartingWith(build_one,"aircraft");
+  const auto decoded=PJ::deserializeSceneEntities(aircraft.entries.front().bytes.data(),
+                                                   aircraft.entries.front().bytes.size());
+  flight::require(bool(decoded),"Cannot decode mapped-GLB aircraft layer");
+  bool found=false;
+  for(const auto& entity:decoded.value().entities) {
+    for(const auto& model:entity.models) {
+      found=found || (model.url=="file:///D:/models/HD05.glb" && std::abs(model.scale.x-8.0)<1e-9);
+    }
+  }
+  flight::require(found,"Mapped production GLB was not emitted with its base scale");
+  const auto& at_one=entryAt(layerStartingWith(build_one,"aircraft"),0.0);
+  const auto& at_four=entryAt(layerStartingWith(build_four,"aircraft"),0.0);
+  flight::require(at_one.bytes==at_four.bytes,
+                  "User model scale changed mapped-GLB replay data");
+}
+
 template<typename Fn>
 void run(const char* name,Fn fn) {
   fn();
@@ -273,6 +323,10 @@ int main(int argc,char** argv) {
     run("attitude only does not invent surface feedback",[&]{checkAttitudeOnlyWithoutSurfaceFeedback(examples,csv);});
     run("NED converts to ENU as (y,x,-z)",[] {checkNedConversion();});
     run("mixed coordinates without origin omit geographic layers",[&]{checkMixedCoordinatesWithoutOrigin(examples,csv);});
+    run("external model keeps display scale out of replay data",
+        [&]{checkExternalModelKeepsDisplayScaleOutOfReplayData(examples,csv);});
+    run("mapped production GLB stays in the aircraft data layer",
+        [&]{checkMappedGlbIsPartOfAircraftLayer(examples,csv);});
     return EXIT_SUCCESS;
   } catch(const std::exception& error) {
     std::cerr<<"FAIL "<<error.what()<<"\n";

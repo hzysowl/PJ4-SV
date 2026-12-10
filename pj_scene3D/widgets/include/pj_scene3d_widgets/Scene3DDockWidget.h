@@ -73,6 +73,11 @@ class Scene3DDockWidget : public SceneDockWidget {
   [[nodiscard]] pj::scene3d::SceneViewWidget* sceneView() {
     return view_;
   }
+  // Embedded plugin views apply camera/model state during their first widget
+  // update, which runs before the dock's deferred lazy-construction timer.
+  void ensureSceneViewReady() {
+    ensureSceneViewCreated();
+  }
 
   /// Single source of truth for the object types the 3D family handles: render layers (acceptsObjectType) plus
   /// scene-wide config topics (kFrameTransforms, handleSceneConfigTopic). Host-side drop routing reads this.

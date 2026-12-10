@@ -6,6 +6,8 @@
 #include <pj_plugins/sdk/widget_data.hpp>
 #include <algorithm>
 #include <array>
+#include <cctype>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -29,6 +31,45 @@ std::string base64(const std::vector<std::uint8_t>& bytes) {
   return out;
 }
 
+struct ModelAsset {
+  std::string file;
+  std::string revision;
+  double scale = 1.0;
+};
+
+std::optional<ModelAsset> datasetModelAsset(const std::string& dataset_name) {
+  std::string upper=dataset_name;
+  std::transform(upper.begin(),upper.end(),upper.begin(),[](unsigned char c){
+    return static_cast<char>(std::toupper(c));
+  });
+  std::string file;
+  double scale=1.0;
+  // GLB source geometry is authored in millimetres and its root node applies
+  // 0.001 m. These factors normalize each production airframe to roughly 2 m
+  // before the user-facing model-scale multiplier is applied.
+  if(upper.find("DW05")!=std::string::npos){file="dw05.glb";scale=1.0;}
+  else if(upper.find("HD05")!=std::string::npos){file="HD05.glb";scale=8.0;}
+  else if(upper.find("HD14")!=std::string::npos){file="HD14.glb";scale=6.0;}
+  else if(upper.find("THD")!=std::string::npos){file="dw05.glb";scale=1.0;}
+  else if(upper.find("MV1")!=std::string::npos){file="MV1.glb";scale=4.3;}
+  if(file.empty())return std::nullopt;
+  const std::filesystem::path relative=std::filesystem::path("extensions")/"aircraft_flight_replay"/
+    "resources"/"models"/"iris"/file;
+  std::filesystem::path path=std::filesystem::absolute(relative);
+  if(!std::filesystem::exists(path)) {
+    path=std::filesystem::path("D:/ApplicationProject/SVehicleDataploter/plotjuggler_app/3dview/js/"
+      "cesium/models/iris")/file;
+  }
+  flight::require(std::filesystem::exists(path),"Aircraft model file is missing: "+path.string());
+  return ModelAsset{path.lexically_normal().generic_string(),
+    file+":"+std::to_string(std::filesystem::file_size(path)),scale};
+}
+
+std::string fileUrl(const std::string& path) {
+  if(path.rfind("file://",0)==0)return path;
+  return "file:///"+path;
+}
+
 class Dialog : public PJ::DialogPluginTyped {
 public:
   std::function<void()> refresh,list,generate;
@@ -44,6 +85,9 @@ public:
   bool route_fit_pending_=false;
   std::size_t last_attitudes_=0;
   std::string last_model_kind="generic";
+  std::string last_model_asset_url;
+  std::string last_model_asset_revision;
+  double last_model_asset_scale=1.0;
   void invoke(const std::function<void()>& fn) {try{if(fn)fn();}catch(const std::exception& e){status="处理失败 / "+std::string(e.what());}}
   std::string manifest() const override{return kReplayManifest;}
   std::string ui_content() const override{return kReplayUi;}
@@ -80,6 +124,10 @@ public:
       std::vector<PJ::SceneTopic> topics;
       for(const auto& topic:preview_topics)topics.push_back({topic,preview_dataset});
       w.setSceneView("scenePreview",PJ::SceneView{"3d",std::move(topics)});
+      // Keep the persistent scene frame dirty when display-only settings
+      // change, so its view state is re-applied without touching replay data.
+      w.setFieldValid("scenePreview",true,
+        "Aircraft model scale "+std::to_string(options.model_scale));
       view["visibility"]=Json::object();
       view["visibility"]["parts"]=options.show_parts;
       view["visibility"]["labels"]=options.show_rpm||options.show_voltage||options.show_temperature||
@@ -104,7 +152,7 @@ public:
       const bool profile_mesh=last_profile.contains("fixed_wing_mesh_url") &&
         last_profile["fixed_wing_mesh_url"].is_string() &&
         !last_profile["fixed_wing_mesh_url"].get<std::string>().empty();
-      if(last_model_kind=="fixed_wing" && !profile_mesh && last_attitudes_>0) {
+      if(last_model_asset_url.empty() && last_model_kind=="fixed_wing" && !profile_mesh && last_attitudes_>0) {
         Json meshes=Json::object();
         for(const auto& asset:flight::nativeAssets()) {
           if(asset.name=="aircraft.urdf")
@@ -115,7 +163,7 @@ public:
         view["meshes"]=std::move(meshes);
         view["asset_revision"]="native-1";
       }
-      else if(last_model_kind=="fixed_wing") {
+      else if(last_model_asset_url.empty() && last_model_kind=="fixed_wing") {
         view["asset_revision"]="profile-mesh";
       }
     }
@@ -170,13 +218,18 @@ public:
       if(i!=0&&i!=1)return false;
       const auto value=i==0?flight::BuildOptions::CameraMode::route:flight::BuildOptions::CameraMode::follow;
       if(options.camera==value)return false;
-      options.camera=value;++recenter_token_;return true;
+      options.camera=value;++recenter_token_;invoke(list);return true;
     }
     return false;
   }
   bool onValueChanged(std::string_view n,double value) override {
     if(n!="modelScale"||options.model_scale==value)return false;
-    options.model_scale=value;return true;
+    options.model_scale=value;
+    // The scene frame is a persistent widget: a value-only widget-data replay
+    // is not guaranteed to revisit its embedded-view binding. Regenerating the
+    // same digest is prefix-reused, but does publish the new view state.
+    if(!preview_topics.empty())invoke(generate);
+    return true;
   }
   bool onToggled(std::string_view n,bool checked) override {
     if(n=="showParts")options.show_parts=checked;
@@ -187,6 +240,7 @@ public:
     else if(n=="showFeedback")options.show_feedback=checked;
     else if(n=="showState")options.show_state=checked;
     else return false;
+    invoke(list);
     return true;
   }
   bool onClicked(std::string_view n) override{
@@ -332,10 +386,33 @@ class Toolbox : public PJ::ToolboxPluginBase {
     d_.last_profile=cfg;
     auto name=cfg.value("namespace",std::string("flight_replay"));
     flight::require(!name.empty() && name.size()<=80 && name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")==std::string::npos,"Invalid topic namespace");
+    d_.last_model_asset_url.clear();
+    d_.last_model_asset_revision.clear();
+    d_.last_model_asset_scale=1.0;
+    std::optional<ModelAsset> model_asset;
+    if(d_.path.empty()) {
+      model_asset=datasetModelAsset(d_.datasets[d_.selected].second);
+    } else if(cfg.contains("model_asset_url") && cfg["model_asset_url"].is_string()) {
+      std::string model_path=cfg["model_asset_url"].get<std::string>();
+      if(model_path.rfind("file:///",0)==0)model_path=model_path.substr(8);
+      model_asset=ModelAsset{std::filesystem::absolute(std::filesystem::u8path(model_path)).generic_string(),
+        std::filesystem::path(model_path).filename().string()+":"+
+          std::to_string(std::filesystem::file_size(std::filesystem::u8path(model_path))),
+        cfg.value("model_asset_scale",1.0)};
+    }
+    auto build_options=d_.options;
+    if(model_asset) {
+      d_.last_model_asset_url=model_asset->file;
+      d_.last_model_asset_revision=model_asset->revision;
+      d_.last_model_asset_scale=model_asset->scale;
+      cfg["external_model_url"]=fileUrl(model_asset->file);
+      cfg["external_model_scale"]=model_asset->scale;
+      map_summary+=" 模型："+std::filesystem::path(model_asset->file).filename().string()+"。";
+    }
     auto b=flight::prepare(cfg,profile_path.empty()?std::filesystem::path{}:profile_path.parent_path(),[&](const std::string& key){
       auto f=fields.find(key);flight::require(f!=fields.end(),"Field missing from the selected dataset: "+key);
       return column(toolboxHost(),f->second,key);
-    },d_.options);
+    },build_options);
     d_.mapping_details=b.mapping_details;
     d_.last_attitudes_=b.attitudes;
     d_.last_model_kind=b.aircraft_kind;
@@ -345,7 +422,9 @@ class Toolbox : public PJ::ToolboxPluginBase {
     for(const auto& layer:b.layers)d_.preview_topics.push_back(name+"/"+layer.name);
     size_t added=0;
     try{added=publish(dataset,name,b);}catch(...){if(runtimeHostBound()) runtimeHost().notifyDataChanged();throw;}
-    if(added && runtimeHostBound()) runtimeHost().notifyDataChanged();
+    // Also notify when a prefix-identical regeneration added nothing: model
+    // scale and visibility are view-state changes that still need a rebind.
+    if(runtimeHostBound()) runtimeHost().notifyDataChanged();
     d_.status=map_summary+" 位置帧 "+std::to_string(b.positions)+"，含姿态帧 "+std::to_string(b.attitudes)+
       "，图层 "+std::to_string(b.layers.size())+"，新增对象 "+std::to_string(added)+
       "。三维预览已绑定到 "+name+"，固定坐标系为 flight_enu，模型大小倍率 "+

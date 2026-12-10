@@ -223,6 +223,7 @@
 #include "pj_runtime/TransformService.h"
 #include "pj_scene3d_widgets/FixedFrameMemory.h"
 #include "pj_scene3d_widgets/Scene3DDockWidget.h"
+#include "pj_scene3d_widgets/layers/scene_entities_layer.h"
 #include "pj_scene3d_widgets/scene_view_widget.h"
 #include "pj_scene3d_widgets/layout_resources.h"
 #endif
@@ -2135,6 +2136,9 @@ EmbeddedViewHost MainWindow::makeEmbeddedViewHost() {
     if (view == nullptr) {
       return nullptr;
     }
+    if (auto* scene3d = qobject_cast<Scene3DDockWidget*>(view)) {
+      scene3d->ensureSceneViewReady();
+    }
     // The plugin owns the view: its changes snapshot no workspace, and a refusal
     // reaches the plugin as scene_view_error instead of a toast.
     disconnect(view, &SceneDockWidget::workspaceChanged, &scene_undo_debounce_, nullptr);
@@ -2195,10 +2199,12 @@ EmbeddedViewHost MainWindow::makeEmbeddedViewHost() {
     // The packaged fixed-wing model: the plugin ships the URDF and its meshes
     // in the state; rebuild the layer only when the asset revision changes.
     const QString revision = state.value(u"asset_revision"_s).toString();
-    const QString model_kind = state.value(u"model_kind"_s).toString();
     const QString urdf = state.value(u"urdf"_s).toString();
-    const double scale = state.value(u"model_scale"_s, 1.0).toDouble();
-    const bool want_urdf = model_kind == u"fixed_wing"_s && !urdf.isEmpty();
+    const double scale = state.value(u"model_scale"_s, 1.0).toDouble() *
+                         state.value(u"model_asset_scale"_s, 1.0).toDouble();
+    const double model_span = state.value(u"model_span"_s, 2.0).toDouble();
+    view->setGizmoSize(static_cast<float>(std::clamp(model_span * 0.15, 0.03, 1.0)));
+    const bool want_urdf = !urdf.isEmpty();
     const bool rebuild = embedded->property("_pj_flight_asset_revision").toString() != revision ||
                          embedded->property("_pj_flight_asset_scale").toDouble() != scale;
     if (rebuild) {
@@ -2253,6 +2259,15 @@ EmbeddedViewHost MainWindow::makeEmbeddedViewHost() {
     }
 
     const QVariantMap visibility = state.value(u"visibility"_s).toMap();
+    const double replay_scale = state.value(u"model_scale"_s, 1.0).toDouble();
+    for (const SceneLayerInfo& info : scene->layers()) {
+      if (info.display_name.section(QLatin1Char('/'), -1) == u"aircraft"_s) {
+        if (auto* entities =
+                dynamic_cast<pj::scene3d::SceneEntitiesLayer*>(scene->layerFor(info.topic_id))) {
+          entities->setModelScale(replay_scale);
+        }
+      }
+    }
     if (!visibility.isEmpty()) {
       const auto wants = [&visibility](const QString& key, bool fallback) {
         const QVariant flag = visibility.value(key);
@@ -2269,6 +2284,10 @@ EmbeddedViewHost MainWindow::makeEmbeddedViewHost() {
           visible = wants(u"labels"_s, visible);
         } else if (key == u"status"_s) {
           visible = wants(u"status"_s, visible);
+        } else if (key == u"frames"_s || key == u"poses"_s) {
+          // TF axes and pose triads are diagnostics; a flight replay should be
+          // judged by the aircraft model and track, not metre-scale arrows.
+          visible = false;
         } else {
           continue;
         }
@@ -2282,8 +2301,30 @@ EmbeddedViewHost MainWindow::makeEmbeddedViewHost() {
     (void)embedded;(void)value;
 #endif
   };
-  host.configure=[apply_flight_view](QWidget* embedded) {apply_flight_view(embedded,{});};
-  host.apply_state=apply_flight_view;
+  const auto apply_when_scene_ready = [apply_flight_view](QWidget* embedded, const QVariant& value) {
+#ifdef PJ_WITH_SCENE3D
+    auto* scene = qobject_cast<Scene3DDockWidget*>(embedded);
+    if (scene != nullptr && scene->sceneView() == nullptr) {
+      QObject::connect(
+          scene, &Scene3DDockWidget::sceneViewReady, embedded,
+          [apply_flight_view, embedded] {
+            apply_flight_view(embedded, embedded->property(EmbeddedViewHost::kViewStateProperty));
+          },
+          Qt::UniqueConnection);
+      for (const int delay_ms : {0, 50, 200, 500, 1000}) {
+        QTimer::singleShot(delay_ms, embedded, [apply_flight_view, embedded] {
+          apply_flight_view(embedded, embedded->property(EmbeddedViewHost::kViewStateProperty));
+        });
+      }
+      return;
+    }
+#endif
+    apply_flight_view(embedded, value);
+  };
+  host.configure=[apply_when_scene_ready](QWidget* embedded) {
+    apply_when_scene_ready(embedded, embedded->property(EmbeddedViewHost::kViewStateProperty));
+  };
+  host.apply_state=apply_when_scene_ready;
   // Every toolbox panel is torn down before the window resets the controller.
   PluginSceneViewsController& scene_views = plugin_plot_tabs_->sceneViews();
   // A detach undoes the topic its attach resolved: by then the name may resolve to

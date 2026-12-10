@@ -1141,18 +1141,24 @@ Build prepare(const Json& input,const std::filesystem::path& base,const Reader& 
   auto rig=loadRig(cfg,parts,read,options,result);
   const auto fixed_wing_mesh_url =
     cfg.value("fixed_wing_mesh_url", std::string{});
+  const auto external_model_url =
+    cfg.value("external_model_url", std::string{});
+  const double external_model_scale =
+    cfg.value("external_model_scale", 1.0);
 
   const bool use_fixed_wing_mesh =
       rig.kind == AircraftKind::fixed_wing && !fixed_wing_mesh_url.empty();
+  const bool use_external_model = !external_model_url.empty();
 
   // Without a profile mesh the fixed wing is drawn by the packaged URDF the
   // plugin hands to the host. Drawing the procedural body here as well would
   // put two aircraft on top of each other whenever parts are visible.
   const bool use_packaged_urdf =
-      rig.kind == AircraftKind::fixed_wing && !use_fixed_wing_mesh;
+      rig.kind == AircraftKind::fixed_wing && !use_fixed_wing_mesh && !use_external_model;
+  const double data_scale = (use_packaged_urdf || use_external_model) ? 1.0 : options.model_scale;
 
   const double mesh_scale =
-      cfg.value("fixed_wing_mesh_scale", 1.0) * options.model_scale;
+      cfg.value("fixed_wing_mesh_scale", 1.0) * data_scale;
 
   if (use_fixed_wing_mesh) {
     require(std::isfinite(mesh_scale) && mesh_scale > 0.0,
@@ -1212,12 +1218,19 @@ Build prepare(const Json& input,const std::filesystem::path& base,const Reader& 
     for(auto& motor:rig.motors)
       motor.angle=std::fmod(motor.angle+motor.direction*motorFraction(motor,r.t)*motor.max_rpm*
         (2.*std::numbers::pi/60.)*(double(dt)*1e-9),2.*std::numbers::pi);
-    const double model_span=span*options.model_scale;
+    const double model_span=span*data_scale;
     //if(options.show_parts)drawAircraft(e,body,model_span,rig,options,r.t);
-    if (options.show_parts) {
-      if (!use_fixed_wing_mesh && !use_packaged_urdf) {
+    if (options.show_parts && !use_packaged_urdf) {
+      if (use_external_model && q) {
+        PJ::sdk::ModelPrimitive mesh;
+        mesh.pose = body;
+        mesh.url = external_model_url;
+        mesh.media_type = "model/gltf-binary";
+        mesh.scale = {external_model_scale, external_model_scale, external_model_scale};
+        e.models.push_back(std::move(mesh));
+      } else if (!use_fixed_wing_mesh) {
         drawAircraft(e, body, model_span, rig, options, r.t);
-      } else if (q) {
+      } else if (q && use_fixed_wing_mesh) {
         PJ::sdk::ModelPrimitive mesh;
         mesh.pose = body;
         mesh.url = fixed_wing_mesh_url;
@@ -1242,8 +1255,8 @@ Build prepare(const Json& input,const std::filesystem::path& base,const Reader& 
       std::vector<std::string> callout_lines;
       for(const auto& metric:part.metrics) {
         if(!shown(metric.id,options)) continue;
-        const auto installed=rotate(body.orientation,scaleVec(part.install,options.model_scale));
-        const auto anchor=rotate(body.orientation,scaleVec(metric.anchor,options.model_scale));
+        const auto installed=rotate(body.orientation,scaleVec(part.install,data_scale));
+        const auto anchor=rotate(body.orientation,scaleVec(metric.anchor,data_scale));
         const Vec world_anchor{body.position.x+installed.x+anchor.x,body.position.y+installed.y+anchor.y,
                                body.position.z+installed.z+anchor.z};
         if(!callout_anchor) callout_anchor=world_anchor;
